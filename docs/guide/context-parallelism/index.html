@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>上下文并行与 Ring Attention · 交互精学版 · Ultra-Scale Playbook</title>
+  <meta name="description" content="长序列切分、Ring Attention 与 Zig-Zag 负载均衡" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Ultra-Scale Playbook<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../context-parallelism/" class="">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://huggingface.co/spaces/nanotron/ultrascale-playbook" target="_blank" rel="noopener">原文 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/ultrascale-playbook-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">概览与单卡</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">P0</span><span>导言与总览</span></a>
+<a class="nav-link" href="../single-gpu/"><span class="nav-part">P1</span><span>单卡训练基础</span></a>
+<div class="sidebar-group-title">5D 并行技术</div>
+<a class="nav-link" href="../data-parallelism/"><span class="nav-part">P2</span><span>数据并行与 ZeRO</span></a>
+<a class="nav-link" href="../tensor-parallelism/"><span class="nav-part">P3</span><span>张量与序列并行</span></a>
+<a class="nav-link active" href="../context-parallelism/"><span class="nav-part">P4</span><span>上下文并行</span></a>
+<a class="nav-link" href="../pipeline-parallelism/"><span class="nav-part">P5</span><span>流水线并行</span></a>
+<div class="sidebar-group-title">全局与选型</div>
+<a class="nav-link" href="../5d-parallelism/"><span class="nav-part">P6</span><span>专家并行与 5D 全景</span></a>
+<a class="nav-link" href="../best-config/"><span class="nav-part">P7</span><span>寻找最优训练配置</span></a>
+<div class="sidebar-group-title">底层与附录</div>
+<a class="nav-link" href="../gpu-deep-dive/"><span class="nav-part">P8</span><span>深入 GPU 底层与 FP8</span></a>
+<a class="nav-link" href="../appendix/"><span class="nav-part">P9</span><span>总结、参考与附录 A0–A3</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 4 · 交互精学版</div>
+        <h1 class="chapter-title">上下文并行与 Ring Attention</h1>
+        <p class="chapter-subtitle">长序列切分、Ring Attention 与 Zig-Zag 负载均衡</p>
+        <div class="chapter-meta">
+          <span>原著：Hugging Face Nanotron 团队（Nouamane Tazi 等, 2025）</span>
+          <span>·</span>
+          <a href="../../context-parallelism/">切换至完整译文版 →</a>
+          <span>·</span>
+          <a href="https://huggingface.co/spaces/nanotron/ultrascale-playbook" target="_blank" rel="noopener">Hugging Face 原版 ↗</a>
+        </div>
+      </header>
+      <article class="prose"><div class="guide-hero-grid">
+  <div class="guide-card accent-blue">
+    <div class="guide-card-title">01 · 核心动机：破除长序列激活瓶颈</div>
+    <p>TP + SP 下，TP 区域内仍需处理完整序列长度 $s$，即便开启全量重计算，层边界激活仍随 $s$ 线性膨胀。CP 将序列切分推广至整个模型，激活显存直接按 $\text{CP}$ 倍数压缩。</p>
+  </div>
+  <div class="guide-card accent-green">
+    <div class="guide-card-title">02 · Ring Attention 与 Online Softmax</div>
+    <p>各卡固定持有本地 $Q$，将 $K, V$ 沿逻辑环异步接力传递，并通过 Online Softmax 精确增量融合局部输出；计算按 $(s/\text{CP})^2$ 增长、通信仅按 $s/\text{CP}$ 增长，序列越长越易隐藏通信。</p>
+  </div>
+  <div class="guide-card accent-amber">
+    <div class="guide-card-title">03 · Zig-Zag 配对消除因果失衡</div>
+    <p>因果掩码是下三角矩阵，顺序切分会让末尾 GPU 计算量达首卡的 $2\text{CP}-1$ 倍。将序列分为 $2\text{CP}$ 块并首尾镜像配对，可使所有 GPU 的有效计算量严格相等。</p>
+  </div>
+  <div class="guide-card accent-red">
+    <div class="guide-card-title">04 · All-Gather vs Ring P2P 权衡</div>
+    <p>All-Gather 一步聚齐全部 KV、启动延迟低，但峰值显存为 $O(s)$；Ring P2P 仅需双缓冲单个分块 $O(s/\text{CP})$，在 128k+ 超长上下文下显存优势显著。</p>
+  </div>
+</div>
+<h2 id="01-为什么-tp-sp-仍扛不住超长上下文"><span class="step-badge">01</span> 为什么 TP + SP 仍扛不住超长上下文？</h2>
+<p>在 TP + SP 架构中，LayerNorm 与 Dropout 等算子已沿序列维度切分，但一旦进入 Attention 与 MLP 的 TP 区域，输入激活仍需经 All-Gather 恢复完整序列长度 $s$。当上下文窗口扩展到 64k、128k 甚至更长时，单节点显存依然会迅速告急：</p>
+<ul>
+<li><strong>非重计算场景</strong>：TP 区域内的中间激活随 $s$ 线性膨胀（且未用 FlashAttention 时注意力矩阵甚至随 $s^2$ 膨胀）；</li>
+<li><strong>全量激活重计算场景</strong>：即便付出约 $30\%$ 的额外算力开销做全量重计算，各 Transformer 层边界处仍需常驻输入激活，其显存占用依然与 $s$ 成正比（$O(b \cdot s \cdot h)$）。</li>
+</ul>
+<p>下方交互式柱状图展示了 Llama-3 8B 模型在不同序列长度（1k → 128k）下，<strong>无并行</strong>、<strong><code>TP=2, CP=1</code></strong> 与 <strong><code>TP=2, CP=4</code></strong> 的单卡显存构成（红色虚线为 80 GB 显存上限）：</p>
+<div class="plotly-embed"><iframe src="../../assets/data/benchmarks/cp_8Bmemoryusage.html" title="Llama-3 8B 上下文并行（CP）显存占用实测" data-height="460" style="height:460px;" loading="lazy"></iframe></div>
+<p>将上述实测数据整理为对照表，可以清晰看到 CP 对显存结构的精确作用：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">并行配置</th>
+<th style="text-align:center">静态显存（权重 + 梯度 + 优化器）</th>
+<th style="text-align:center">1k 激活</th>
+<th style="text-align:center">4k 激活</th>
+<th style="text-align:center">16k 激活</th>
+<th style="text-align:center">64k 激活</th>
+<th style="text-align:center">128k 激活</th>
+<th style="text-align:center">80 GB 单卡可容纳最大长度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left">无并行（1 GPU）</td>
+<td style="text-align:center">$89.74\text{ GB}$</td>
+<td style="text-align:center">$4.25\text{ GB}$</td>
+<td style="text-align:center">$17.0\text{ GB}$</td>
+<td style="text-align:center">$68.0\text{ GB}$</td>
+<td style="text-align:center">$272.0\text{ GB}$</td>
+<td style="text-align:center">$544.0\text{ GB}$</td>
+<td style="text-align:center">OOM（静态即超限）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>TP=2, CP=1</code>（2 GPUs）</td>
+<td style="text-align:center">$44.87\text{ GB}$</td>
+<td style="text-align:center">$2.75\text{ GB}$</td>
+<td style="text-align:center">$11.0\text{ GB}$</td>
+<td style="text-align:center">$44.0\text{ GB}$</td>
+<td style="text-align:center">$176.0\text{ GB}$</td>
+<td style="text-align:center">$352.0\text{ GB}$</td>
+<td style="text-align:center">$\le 4\text{k}$（16k 总计 $88.9\text{ GB}$ OOM）</td>
+</tr>
+<tr>
+<td style="text-align:left"><code>TP=2, CP=4</code>（8 GPUs）</td>
+<td style="text-align:center">$44.87\text{ GB}$</td>
+<td style="text-align:center">$0.69\text{ GB}$</td>
+<td style="text-align:center">$2.75\text{ GB}$</td>
+<td style="text-align:center">$11.0\text{ GB}$</td>
+<td style="text-align:center">$44.0\text{ GB}$</td>
+<td style="text-align:center">$88.0\text{ GB}$</td>
+<td style="text-align:center">轻松容纳 $16\text{k}$（总计 $55.9\text{ GB}$），激活严格降 $4\times$</td>
+</tr>
+</tbody>
+</table></div>
+<div class="intuition-box"><p class="box-label">核心原理 · 上下文并行如何作用于模型各层</p>
+<p>上下文并行（CP）把序列切分贯穿到<strong>整个模型</strong>（包括已经做了 TP 切分的模块），形成隐藏维度与序列维度的二维正交切分。它不切分权重矩阵，因此静态显存保持不变，而所有激活显存严格按 $1/\text{CP}$ 缩放：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">模块类型</th>
+<th style="text-align:left">跨 token 依赖性</th>
+<th style="text-align:left">前向通信需求</th>
+<th style="text-align:left">反向通信需求</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>LayerNorm / RMSNorm / Dropout / MLP</strong></td>
+<td style="text-align:left">无（逐 token 独立）</td>
+<td style="text-align:left"><strong>零通信</strong></td>
+<td style="text-align:left">参数梯度在 CP 组内 All-Reduce（同 DP）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>Attention（自注意力）</strong></td>
+<td style="text-align:left">全局依赖（每个 $Q_i$ 需访问全部或历史 $K_j, V_j$）</td>
+<td style="text-align:left"><strong>必须跨卡交换 $K, V$</strong></td>
+<td style="text-align:left">跨卡交换 $K, V$ 及回传 $dK, dV$ 梯度</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>CP 与 FlashAttention 的对偶关系</strong>：两者均依托 <strong>Online Softmax</strong> 消除对完整 $s \times s$ 注意力矩阵的物化存储。区别在于层级不同——FlashAttention 在<strong>单卡内</strong>对 SRAM 与 HBM 做分块调度，而 CP 在<strong>多卡间</strong>沿序列维度分布式存储并流式交换 $K, V$。</p>
+</div>
+<hr>
+<h2 id="02-ring-attention-机制与跨块-online-softmax-推导"><span class="step-badge">02</span> Ring Attention 机制与跨块 Online Softmax 推导</h2>
+<p>若在注意力层朴素地阻塞等待所有卡聚齐 $K, V$ 再算，通信将成为纯粹瓶颈。<strong>Ring Attention</strong> <a class="cite-ref" id="citeref-liu2023ringattentionblockwisetransformers" href="#ref-liu2023ringattentionblockwisetransformers" title="Ring Attention with Blockwise Transformers for Near-Infinite Context">[Hao Liu et al., 2023]</a> 将 $\text{CP}$ 张 GPU 组织为逻辑环：每张卡自始至终固定持有自己的本地查询块 $Q_r$，仅让键/值块 $(K, V)$ 沿环接力流转。</p>
+<p>设共有 $\text{CP} = P$ 张 GPU，序列均匀切分为 $P$ 块，整个注意力计算共需 $P$ 个时间步。在每个时间步 $t \in \{0, 1, \dots, P-1\}$ 中，每张 GPU 依次执行三步：</p>
+<ol>
+<li><strong>异步发送（非阻塞）</strong>：将当前持有的 $(K, V)$ 分块通过 <code>isend</code> 发送给环中的下一张 GPU（最后一步 $t = P - 1$ 除外），不阻塞当前计算流；</li>
+<li><strong>本地块计算 + Online Softmax 融合</strong>：用本地 $Q_r$ 与当前 $(K, V)$ 计算局部注意力分数 $\mathrm{Softmax}\!\left(\frac{QK^\top}{\sqrt{d}}\right)V$，并在线合并到输出累加器；</li>
+<li><strong>等待接收</strong>：同步等待上一张 GPU 传来的新 $(K, V)$ 分块进入接收缓冲区，随后切换缓冲区指针并进入下一个时间步。</li>
+</ol>
+<figure class="book-figure"><img src="../../assets/images/ring-attention.gif" alt="Ring Attention 在 4 张 GPU 上的环状 KV 通信与计算流程动图" loading="lazy" /><figcaption>Ring Attention 在 4 张 GPU 上的环状 KV 通信与计算流程动图</figcaption></figure>
+<p>为什么把整条序列拆成 $P$ 个独立分块分别计算、再增量合并，结果能与全局一次性 Softmax <strong>数学上完全等价</strong>？关键在于每张 GPU 为每一行查询额外维护两个标量统计量——当前全局最大值 $m$ 与归一化分母 $\ell$（或等价的对数指数和 $\mathrm{LSE} = m + \log \ell$）。</p>
+<div class="formula-card"><p class="box-label">公式推导 · 跨序列分块的 Online Softmax 精确合并</p>
+<p>设 GPU $r$ 持有本地查询块 $Q_r \in \mathbb{R}^{L_q \times d}$（$L_q = s/\text{CP}$）。在第 $t$ 个时间步，它收到键/值分块 $(K^{(t)}, V^{(t)}) \in \mathbb{R}^{L_k \times d}$（$L_k = s/\text{CP}$）。</p>
+<p><strong>第一步：计算当前分块的注意力打分与局部统计量</strong></p>
+<p>\[S^{(t)} = \frac{Q_r \left(K^{(t)}\right)^\top}{\sqrt{d}} + M^{(t)} \in \mathbb{R}^{L_q \times L_k}\]</p>
+<p>其中因果掩码矩阵 $M^{(t)}$ 对不合法的未来位置置 $-\infty$，合法位置置 $0$。对每一行独立计算局部最大值、数值稳定的局部指数权重、局部分母与局部未归一化输出：</p>
+<p>\[\tilde{m}^{(t)} = \mathrm{rowmax}\!\left(S^{(t)}\right), \qquad \tilde{P}^{(t)} = \exp\!\left(S^{(t)} - \tilde{m}^{(t)}\right), \qquad \tilde{\ell}^{(t)} = \mathrm{rowsum}\!\left(\tilde{P}^{(t)}\right), \qquad \tilde{O}^{(t)} = \tilde{P}^{(t)} V^{(t)}\]</p>
+<p><strong>第二步：将历史累计状态与当前分块对齐到统一指数基准</strong></p>
+<p>设前 $t$ 步已累积出历史最大行值 $m_{\text{old}}$、历史分母 $\ell_{\text{old}}$ 以及已归一化的历史输出 $O_{\text{old}}$。根据定义，历史未归一化分子（以 $m_{\text{old}}$ 为指数基准）满足：</p>
+<p>\[\sum_{\tau < t} \exp\!\left(S^{(\tau)} - m_{\text{old}}\right) V^{(\tau)} = \ell_{\text{old}} \cdot O_{\text{old}}\]</p>
+<p>引入当前分块后，新的全局行最大值为：</p>
+<p>\[m_{\text{new}} = \max\!\left(m_{\text{old}},\, \tilde{m}^{(t)}\right)\]</p>
+<p>利用指数乘法法则 $e^{x - m_{\text{new}}} = e^{m_{\text{old}} - m_{\text{new}}} \cdot e^{x - m_{\text{old}}}$，将历史分母与当前分块分母同时缩放至新基准 $m_{\text{new}}$（注意 $m_{\text{old}} - m_{\text{new}} \le 0$ 与 $\tilde{m}^{(t)} - m_{\text{new}} \le 0$，保证指数项严格落在 $(0, 1]$，绝不上溢）：</p>
+<p>\[\ell_{\text{new}} = e^{m_{\text{old}} - m_{\text{new}}} \ell_{\text{old}} + e^{\tilde{m}^{(t)} - m_{\text{new}}} \tilde{\ell}^{(t)}\]</p>
+<p>同理，将历史分子与当前分子缩放至同一基准 $m_{\text{new}}$ 相加，再除以新分母 $\ell_{\text{new}}$，即得更新后的精确归一化输出：</p>
+<p>\[O_{\text{new}} = \frac{e^{m_{\text{old}} - m_{\text{new}}} \ell_{\text{old}}\, O_{\text{old}} + e^{\tilde{m}^{(t)} - m_{\text{new}}}\, \tilde{O}^{(t)}}{\ell_{\text{new}}}\]</p>
+<p><strong>第三步：等价的 LSE（Log-Sum-Exp）紧凑形式（FlashAttention / Ring FlashAttention 标准实现）</strong></p>
+<p>由于单卡 FlashAttention 内核直接返回块归一化输出 $\tilde{O}_{\text{norm}}^{(t)} = \tilde{O}^{(t)} / \tilde{\ell}^{(t)}$ 与对数分母 $\widetilde{\mathrm{LSE}}^{(t)} = \tilde{m}^{(t)} + \log \tilde{\ell}^{(t)}$，定义历史 $\mathrm{LSE}_{\text{old}} = m_{\text{old}} + \log \ell_{\text{old}}$，则 $e^{\mathrm{LSE}_{\text{old}}} = e^{m_{\text{old}}} \ell_{\text{old}}$。上下同乘 $e^{m_{\text{new}}}$ 后可化简为无显式 $m, \ell$ 拆分的形式：</p>
+<p>\[\mathrm{LSE}_{\text{new}} = \log\!\left(e^{\mathrm{LSE}_{\text{old}}} + e^{\widetilde{\mathrm{LSE}}^{(t)}}\right) = \mathrm{LSE}_{\text{old}} + \mathrm{softplus}\!\left(\widetilde{\mathrm{LSE}}^{(t)} - \mathrm{LSE}_{\text{old}}\right)\]</p>
+<p>\[O_{\text{new}} = \sigma\!\left(\mathrm{LSE}_{\text{old}} - \widetilde{\mathrm{LSE}}^{(t)}\right) O_{\text{old}} + \sigma\!\left(\widetilde{\mathrm{LSE}}^{(t)} - \mathrm{LSE}_{\text{old}}\right) \tilde{O}_{\text{norm}}^{(t)}\]</p>
+<p>其中 $\sigma(x) = \frac{1}{1 + e^{-x}}$ 为 Sigmoid 函数。经过全部 $\text{CP}$ 步迭代后，归纳即得 $O_{\text{final}} = \mathrm{Softmax}(S_{\text{full}}) V_{\text{full}}$，<strong>零近似误差</strong>，且全过程仅需常驻 $O(L_q)$ 大小的 $\mathrm{LSE}$ 向量，无需存储 $O(L_q \cdot s)$ 的注意力矩阵。</p>
+</div>
+<p>下方伪代码展示了双缓冲（double buffering）异步环状通信与 FlashAttention Online Softmax 融合的核心工程骨架：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">ring_attention_forward</span>(<span class="hljs-params">q_local, k_local, v_local, cp_group, rank, cp_size</span>):
+    out, lse = <span class="hljs-literal">None</span>, <span class="hljs-literal">None</span>
+    kv_cur = torch.stack([k_local, v_local], dim=<span class="hljs-number">0</span>)
+    kv_next = torch.empty_like(kv_cur)
+    next_rank = (rank + <span class="hljs-number">1</span>) % cp_size
+    prev_rank = (rank - <span class="hljs-number">1</span>) % cp_size
+
+    <span class="hljs-keyword">for</span> step <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(cp_size):
+        <span class="hljs-comment"># 1. 非阻塞异步发起下一轮 KV 通信（最后一步无需发送）</span>
+        reqs = []
+        <span class="hljs-keyword">if</span> step + <span class="hljs-number">1</span> &lt; cp_size:
+            reqs = dist.batch_isend_irecv([
+                dist.P2POp(dist.isend, kv_cur, next_rank, group=cp_group),
+                dist.P2POp(dist.irecv, kv_next, prev_rank, group=cp_group),
+            ])
+
+        <span class="hljs-comment"># 2. 本地调用 FlashAttention 计算当前分块，并按 LSE 权重在线融合</span>
+        k_blk, v_blk = kv_cur[<span class="hljs-number">0</span>], kv_cur[<span class="hljs-number">1</span>]
+        <span class="hljs-keyword">if</span> <span class="hljs-keyword">not</span> should_skip_causal_block(rank, step, cp_size):
+            blk_out, blk_lse = flash_attn_block(q_local, k_blk, v_blk, causal=is_diag_step(rank, step))
+            <span class="hljs-keyword">if</span> out <span class="hljs-keyword">is</span> <span class="hljs-literal">None</span>:
+                out, lse = blk_out.<span class="hljs-built_in">float</span>(), blk_lse
+            <span class="hljs-keyword">else</span>:
+                w_blk = torch.sigmoid(blk_lse - lse)
+                out = out * (<span class="hljs-number">1.0</span> - w_blk) + blk_out.<span class="hljs-built_in">float</span>() * w_blk
+                lse = lse + F.softplus(blk_lse - lse)
+
+        <span class="hljs-comment"># 3. 等待接收完成，交换双缓冲指针进入下一轮</span>
+        <span class="hljs-keyword">for</span> r <span class="hljs-keyword">in</span> reqs:
+            r.wait()
+        kv_cur, kv_next = kv_next, kv_cur
+
+    <span class="hljs-keyword">return</span> out.to(q_local.dtype), lse
+</code></pre>
+<hr>
+<h2 id="03-计算通信比推导ring-attention-何时能完全隐藏通信"><span class="step-badge">03</span> 计算通信比推导：Ring Attention 何时能完全隐藏通信？</h2>
+<p>与张量并行（TP）不同，Ring Attention 具有极佳的通信隐藏潜力——甚至在某些超长序列场景下可以跨越节点边界。其根本原因在于<strong>注意力计算量随单卡序列分块长度呈平方增长，而 KV 通信量仅呈线性增长</strong>。</p>
+<div class="formula-card"><p class="box-label">公式推导 · 单步计算时间 $T_{\text{math}}$ vs 通信时间 $T_{\text{comms}}$</p>
+<p>设微批次大小为 $b$，总序列长度为 $s$，上下文并行度为 $\text{CP}$，单卡序列分块长度为 $c = \frac{s}{\text{CP}}$。模型查询头数为 $n_q$，KV 头数为 $n_{\text{kv}}$（对于 GQA/MQA 有 $n_{\text{kv}} \le n_q$），单头维度为 $d_h$，故 $h = n_q d_h$，$h_{\text{kv}} = n_{\text{kv}} d_h$。张量通信精度为 $B_{\text{dtype}}$ 字节/元素（BF16 下 $B_{\text{dtype}} = 2$）。</p>
+<p><strong>1. 单步前向计算量与计算时间 $T_{\text{math}}$</strong></p>
+<p>每个 Ring 时间步内，每张 GPU 需计算两次矩阵乘：</p>
+<ul>
+<li>打分矩阵 $Q_i K_j^\top$：维度 $[b, n_q, c, d_h] \times [b, n_q, d_h, c]$，计算量为 $2 b n_q c^2 d_h = 2 b h c^2$ FLOPs；</li>
+<li>加权求和 $P_{ij} V_j$：维度 $[b, n_q, c, c] \times [b, n_q, c, d_h]$，计算量为 $2 b n_q c^2 d_h = 2 b h c^2$ FLOPs。</li>
+</ul>
+<p>全注意力单步总计算量为 $4 b h c^2$。在<strong>因果注意力</strong>下，整张下三角矩阵的有效计算量减半，均摊到每个时间步的有效计算量为：</p>
+<p>\[F_{\text{step}}^{\text{causal}} = 2 b h c^2 = 2 b h \left(\frac{s}{\text{CP}}\right)^2\]</p>
+<p>设单卡实际有效算力为 $C_{\text{gpu}}$（FLOP/s），则单步计算时间为：</p>
+<p>\[T_{\text{math}} = \frac{2 b h}{C_{\text{gpu}}} \left(\frac{s}{\text{CP}}\right)^2 \propto \left(\frac{s}{\text{CP}}\right)^2\]</p>
+<p><strong>2. 单步环状通信量与通信时间 $T_{\text{comms}}$</strong></p>
+<p>每个时间步内，每张 GPU 仅向相邻卡发送一份 $K$ 分块和一份 $V$ 分块（全双工链路上收发同时进行），单向发送字节数为：</p>
+<p>\[V_{\text{step}} = 2 \cdot b \cdot c \cdot n_{\text{kv}} \cdot d_h \cdot B_{\text{dtype}} = 2 b h_{\text{kv}} B_{\text{dtype}} \left(\frac{s}{\text{CP}}\right)\]</p>
+<p>设单卡单向点对点有效带宽为 $\text{BW}_{\text{p2p}}$（Bytes/s），则单步通信时间为：</p>
+<p>\[T_{\text{comms}} = \frac{2 b h_{\text{kv}} B_{\text{dtype}}}{\text{BW}_{\text{p2p}}} \left(\frac{s}{\text{CP}}\right) \propto \frac{s}{\text{CP}}\]</p>
+<p><strong>3. 完全隐藏通信的临界条件（$T_{\text{math}} \ge T_{\text{comms}}$）</strong></p>
+<p>将两式相除，$2b$ 精确消去，得到计算通信比（Compute-to-Communication Ratio）：</p>
+<p>\[\frac{T_{\text{math}}}{T_{\text{comms}}} = \left(\frac{s}{\text{CP}}\right) \cdot \left(\frac{n_q}{n_{\text{kv}}}\right) \cdot \frac{\text{BW}_{\text{p2p}}}{B_{\text{dtype}} \cdot C_{\text{gpu}}}\]</p>
+<p>要使通信被计算完全掩盖（$\frac{T_{\text{math}}}{T_{\text{comms}}} \ge 1$），单卡序列分块长度 $c = s/\text{CP}$ 必须满足：</p>
+<p>\[c = \frac{s}{\text{CP}} \ge \frac{B_{\text{dtype}} \cdot C_{\text{gpu}}}{\text{BW}_{\text{p2p}}} \cdot \frac{n_{\text{kv}}}{n_q}\]</p>
+<p><strong>工程量级验算（以 H100 BF16 为例：$B_{\text{dtype}} = 2\text{ B}$，$C_{\text{gpu}} \approx 600\text{ TFLOP/s}$）</strong>：</p>
+<ul>
+<li><strong>节点内 NVLink</strong>（$\text{BW}_{\text{p2p}} \approx 400\text{ GB/s}$）：
+<ul>
+<li>标准 MHA（$n_q / n_{\text{kv}} = 1$）：要求 $c \ge \frac{2 \times 600 \times 10^{12}}{400 \times 10^9} = 3{,}000$ tokens；</li>
+<li><strong>GQA-4</strong>（如 Llama-3 8B，$n_q = 32, n_{\text{kv}} = 8$）：通信量再降 $4\times$，仅需 $c \ge 750$ tokens 即可完全隐藏！</li>
+</ul>
+</li>
+<li><strong>跨节点 InfiniBand</strong>（$\text{BW}_{\text{p2p}} \approx 45\text{ GB/s}$）：
+<ul>
+<li><strong>GQA-4</strong> 下仅需 $c \ge \frac{2 \times 600 \times 10^{12}}{45 \times 10^9} \times \frac{1}{4} \approx 6{,}667$ tokens。因此在训练 $128\text{k}$ 序列且 $\text{CP}=16$（每卡 $c = 8{,}192$ tokens）时，即使跨节点做 Ring Attention，通信依然可以基本完全重叠！</li>
+</ul>
+</li>
+</ul>
+</div>
+<hr>
+<h2 id="04-因果掩码负载失衡与-zig-zag-配对证明"><span class="step-badge">04</span> 因果掩码负载失衡与 Zig-Zag 配对证明</h2>
+<p>上述推导假设各张 GPU 的因果计算量是均匀均摊的。但如果我们直接按顺序将序列切分给各张 GPU，就会遇到<strong>严重的负载失衡</strong>。</p>
+<figure class="book-figure"><img src="../../assets/images/cp_attnmask.svg" alt="因果注意力掩码矩阵下的朴素 Ring Attention 负载不均示意图" loading="lazy" /><figcaption>因果注意力掩码矩阵下的朴素 Ring Attention 负载不均示意图</figcaption></figure>
+<p>观察上图 16 个 token 在 4 张 GPU 上的因果掩码矩阵：</p>
+<ul>
+<li>Softmax 按行计算，GPU 1 持有 token 1–4，无需等待任何其他 GPU 的 KV，第一轮就全部算完，且只需计算左上角极小的三角形区域；</li>
+<li>GPU 2 必须等到第二轮收到 token 1–4 才能算完 token 5–8；</li>
+<li>GPU 4 持有末尾 token 13–16，必须收齐全部 4 轮 KV，承担的计算量远超其他 GPU，迫使 GPU 1/2/3 在同步点长时间空转。</li>
+</ul>
+<p><strong>解决之道：Zig-Zag Ring Attention</strong>。不再按顺序分配连续的 1 个大块，而是把序列切成 $2\text{CP}$ 个更小的半块，并将<strong>最轻的头部块与最重的尾部块对称配对</strong>分配给同一张 GPU（例如 4 卡 8 块时配对为 <code>[0, 7]</code>、<code>[1, 6]</code>、<code>[2, 5]</code>、<code>[3, 4]</code>）：</p>
+<figure class="book-figure"><img src="../../assets/images/cp_zigzagmask.svg" alt="Zig-Zag Ring Attention 通过首尾配对实现因果掩码计算负载均衡示意图" loading="lazy" /><figcaption>Zig-Zag Ring Attention 通过首尾配对实现因果掩码计算负载均衡示意图</figcaption></figure>
+<blockquote>
+<p><strong>📝 补充说明：</strong></p>
+<p>这里展示的是 <strong>Zig-Zag Attention</strong>，它与 <strong>Striped Attention</strong> <a class="cite-ref" id="citeref-brandon2023fasterring" href="#ref-brandon2023fasterring" title="Striped Attention: Faster Ring Attention for Causal Transformers">[William Brandon et al., 2023]</a>（按步长 $\text{CP}$ 逐 token 交错分配）略有不同。Zig-Zag 仅将序列切为 $2\text{CP}$ 个连续块，能更好地兼容标准分块因果 FlashAttention 内核且负载均衡更精确。二者差异详见 <a href="https://github.com/zhuzilin/ring-flash-attention/issues/2#issuecomment-2236746166">GitHub 讨论</a>。</p>
+</blockquote>
+<p>点击下方交互实验室，对比 4 张 GPU 在「朴素顺序切分」与「Zig-Zag 首尾配对」下的因果注意力计算负载分布：</p>
+<div class="interactive-widget" data-widget="hf-ring-attn"></div>
+<p>下面我们用严格代数推导证明：<strong>Zig-Zag 首尾配对对任意序列长度 $s$ 与并行度 $P = \text{CP}$ 都能实现 100% 精确的负载均衡</strong>。</p>
+<div class="formula-card"><p class="box-label">公式推导 · 朴素切分失衡度 vs Zig-Zag 精确负载均衡证明</p>
+<p>设共有 $P = \text{CP}$ 张 GPU，序列共有 $s$ 个 token（编号 $t = 1, 2, \dots, s$）。在因果注意力下，第 $t$ 个查询 token 需与前 $t$ 个键（$1, \dots, t$）计算点积，即有效注意力元素数为 $t$。</p>
+<p><strong>情况 A：朴素顺序切分（每卡 1 块，块长 $c = s / P$）</strong></p>
+<p>GPU $r \in \{0, 1, \dots, P-1\}$ 持有 token 区间 $[rc + 1,\, (r+1)c]$，其总有效计算量为等差数列之和：</p>
+<p>\[W_{\text{naive}}(r) = \sum_{t = rc + 1}^{(r+1)c} t = \frac{c\bigl((rc + 1) + (r+1)c\bigr)}{2} = \left(r + \frac{1}{2}\right)c^2 + \frac{c}{2}\]</p>
+<p>当 $c \gg 1$ 时，最重卡（$r = P - 1$）与最轻卡（$r = 0$）的负载比值为：</p>
+<p>\[\frac{W_{\text{naive}}(P - 1)}{W_{\text{naive}}(0)} \approx \frac{P - \frac{1}{2}}{\frac{1}{2}} = 2P - 1\]</p>
+<p>以图中 $s = 16, P = 4$（$c = 4$）为例，四张卡的有效方格数分别为：</p>
+<ul>
+<li>GPU 0（token 1–4）：$1 + 2 + 3 + 4 = 10$（相对最重卡仅 $17.2\%$）</li>
+<li>GPU 1（token 5–8）：$5 + 6 + 7 + 8 = 26$（$44.8\%$）</li>
+<li>GPU 2（token 9–12）：$9 + 10 + 11 + 12 = 42$（$72.4\%$）</li>
+<li>GPU 3（token 13–16）：$13 + 14 + 15 + 16 = 58$（$100\%$）</li>
+</ul>
+<p>集群整体算力利用率上限（平均负载 / 最大负载）仅为：</p>
+<p>\[\eta_{\text{naive}} = \frac{\frac{1}{P}\sum_{r=0}^{P-1} W_{\text{naive}}(r)}{W_{\text{naive}}(P-1)} \approx \frac{P/2}{P - 1/2} = \frac{P}{2P - 1} \xrightarrow{P \to \infty} 50\%\]</p>
+<p>即并行度越大，越接近一半的 GPU 算力在等待同步中被白白浪费！</p>
+<p><strong>情况 B：Zig-Zag 对称配对（共 $2P$ 块，半块长 $c' = \frac{s}{2P}$）</strong></p>
+<p>将序列划分为 $2P$ 个连续半块 $k \in \{0, 1, \dots, 2P - 1\}$。第 $k$ 块包含 token $[kc' + 1,\, (k+1)c']$，其精确计算量为：</p>
+<p>\[w(k) = \sum_{t = kc' + 1}^{(k+1)c'} t = \left(k + \frac{1}{2}\right)(c')^2 + \frac{c'}{2}\]</p>
+<p>将互补块对 $\{r,\, 2P - 1 - r\}$ 分配给 GPU $r$（$r = 0, 1, \dots, P - 1$），则 GPU $r$ 的总有效计算量为：</p>
+<p>\[W_{\text{zigzag}}(r) = w(r) + w(2P - 1 - r) = \left[\left(r + \frac{1}{2}\right) + \left(2P - 1 - r + \frac{1}{2}\right)\right](c')^2 + c' = 2P(c')^2 + c'\]</p>
+<p>变量 $r$ <strong>恒等消去</strong>！代入 $c' = \frac{s}{2P}$，得到与设备编号 $r$ 完全无关的常数：</p>
+<p>\[W_{\text{zigzag}}(r) = \frac{s^2}{2P} + \frac{s}{2P} = \frac{s(s + 1)}{2P}, \qquad \forall\, r \in \{0, 1, \dots, P - 1\}\]</p>
+<p>代回 $s = 16, P = 4$（$c' = 2$）验算：</p>
+<ul>
+<li>GPU 0（<code>[0, 7]</code> $\to$ token <code>{1,2,15,16}</code>）：$1 + 2 + 15 + 16 = 34$</li>
+<li>GPU 1（<code>[1, 6]</code> $\to$ token <code>{3,4,13,14}</code>）：$3 + 4 + 13 + 14 = 34$</li>
+<li>GPU 2（<code>[2, 5]</code> $\to$ token <code>{5,6,11,12}</code>）：$5 + 6 + 11 + 12 = 34$</li>
+<li>GPU 3（<code>[3, 4]</code> $\to$ token <code>{7,8,9,10}</code>）：$7 + 8 + 9 + 10 = 34$</li>
+</ul>
+<p>所有 GPU 计算量<strong>严格 100% 相等</strong>（$\eta_{\text{zigzag}} = 100\%$），同时每个节点都需要与其他所有节点交换 KV，使环状通信步调也完全对齐。</p>
+</div>
+<hr>
+<h2 id="05-通信重叠实现对比all-gather-vs-ring-p2p"><span class="step-badge">05</span> 通信重叠实现对比：All-Gather vs Ring P2P</h2>
+<p>在实际分布式框架（如 Megatron-LM、Nanotron、Ring FlashAttention）中，上下文并行的 KV 交换与计算重叠主要有两种工程实现路线：</p>
+<figure class="book-figure"><img src="../../assets/images/cp_overlap_allgather.svg" alt="基于 All-Gather 的上下文并行计算与通信重叠时间线" loading="lazy" /><figcaption>基于 All-Gather 的上下文并行计算与通信重叠时间线</figcaption></figure>
+<figure class="book-figure"><img src="../../assets/images/cp_overlap_all2all.svg" alt="基于 All-to-All（Ring P2P）的上下文并行计算与通信重叠时间线" loading="lazy" /><figcaption>基于 All-to-All（Ring P2P）的上下文并行计算与通信重叠时间线</figcaption></figure>
+<div class="compare-grid">
+<div class="compare-card"><h4>方案 1：All-Gather 实现（类 ZeRO-3 预取）</h4>
+    <ul>
+      <li><strong>通信模式</strong>：所有 GPU 通过一次集合通信同时汇聚完整序列的 $K, V$；</li>
+      <li><strong>显存开销</strong>：较高，每张卡在注意力期间必须一次性缓存完整长度 $s$ 的 $K, V$ 张量；</li>
+      <li><strong>延迟特性</strong>：单步完成通信，内核启动与握手开销极低，可直接复用标准 FlashAttention，并可跨层预取下一层的 $K, V$。</li>
+    </ul></div>
+<div class="compare-card"><h4>方案 2：All-to-All / Ring P2P 实现</h4>
+    <ul>
+      <li><strong>通信模式</strong>：各 GPU 沿环形拓扑逐块异步传递 $K, V$，每次只收发一个分块；</li>
+      <li><strong>显存开销</strong>：极低，每张卡仅需为接收缓冲区多开辟 $1$ 个额外分块（$s/\text{CP}$）的临时显存；</li>
+      <li><strong>延迟特性</strong>：通信被切分为 $\text{CP}-1$ 步并与计算重叠，但多步点对点通信会引入额外的基础延迟（base latency）与调度复杂度。</li>
+    </ul></div>
+</div>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">对比维度</th>
+<th style="text-align:left">All-Gather 实现</th>
+<th style="text-align:left">All-to-All（Ring P2P）实现</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>核心通信原语</strong></td>
+<td style="text-align:left"><code>all_gather</code>（一次聚齐）</td>
+<td style="text-align:left">环状异步 <code>isend</code> / <code>irecv</code>（$\text{CP}-1$ 步接力）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>临时 KV 峰值显存</strong></td>
+<td style="text-align:left">$O(b \cdot s \cdot h_{\text{kv}})$（完整序列）</td>
+<td style="text-align:left">$O\!\left(b \cdot \frac{s}{\text{CP}} \cdot h_{\text{kv}}\right)$（仅双缓冲 1 块）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>基础通信延迟</strong></td>
+<td style="text-align:left">低（单次集合调用）</td>
+<td style="text-align:left">较高（$\text{CP}-1$ 次同步与内核启动）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>注意力内核形态</strong></td>
+<td style="text-align:left">聚齐后直接调用标准因果 FlashAttention</td>
+<td style="text-align:left">每步需结合 Zig-Zag 掩码跳过无效半块并做 Online Softmax 融合</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>典型适用场景</strong></td>
+<td style="text-align:left">中长序列（16k–64k）、高比例 GQA（KV 极小）、显存余量尚可</td>
+<td style="text-align:left">超长上下文（128k–1M+）、显存极度吃紧的大规模集群</td>
+</tr>
+</tbody>
+</table></div>
+<p class="takeaway"><strong>工程法则：</strong>单卡或 TP+SP 仍因长序列激活 OOM 时开启上下文并行（CP），并务必搭配 <strong>Zig-Zag 切分</strong>消除因果掩码负载失衡；在 GQA 架构下，只要单卡分块长度 $s/\text{CP}$ 跨过计算通信比阈值，Ring Attention 即使跨越节点仍可高效隐藏通信。至此，我们已用 TP 切分节点内大权重、用 CP 驯服长序列激活；当模型参数量本身超出单节点显存上限（且 TP 不宜跨节点扩展）时，下一章的<strong>流水线并行（Pipeline Parallelism）</strong>将成为关键解法。</p>
+</article>
+      
+      <section class="endnotes-section" id="references"><h2>参考文献（References）</h2><ol><li id="ref-liu2023ringattentionblockwisetransformers">Hao Liu and Matei Zaharia and Pieter Abbeel. (2023). <strong>Ring Attention with Blockwise Transformers for Near-Infinite Context</strong> <a href="https://arxiv.org/abs/2310.01889" target="_blank" rel="noopener">[链接]</a> <a class="fn-back" href="#citeref-liu2023ringattentionblockwisetransformers" title="跳回正文引用处">↩ 返回正文</a></li><li id="ref-brandon2023fasterring">William Brandon and Aniruddha Nrusimha and Kevin Qian and Zachary Ankner and Tian Jin and Zhiye Song and Jonathan Ragan-Kelley. (2023). <strong>Striped Attention: Faster Ring Attention for Causal Transformers</strong> <a href="https://arxiv.org/abs/2311.09431" target="_blank" rel="noopener">[链接]</a> <a class="fn-back" href="#citeref-brandon2023fasterring" title="跳回正文引用处">↩ 返回正文</a></li></ol></section>
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../tensor-parallelism/"><span class="pager-dir">← 上一章 (Part 3)</span><span class="pager-title">张量与序列并行</span></a>
+        <a class="pager-card next" href="../pipeline-parallelism/"><span class="pager-dir">下一章 (Part 5) →</span><span class="pager-title">流水线并行</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#01-为什么-tp-sp-仍扛不住超长上下文">01 为什么 TP + SP 仍扛不住超长上下文？</a></li><li class="toc-h2"><a href="#02-ring-attention-机制与跨块-online-softmax-推导">02 Ring Attention 机制与跨块 Online Softmax 推导</a></li><li class="toc-h2"><a href="#03-计算通信比推导ring-attention-何时能完全隐藏通信">03 计算通信比推导：Ring Attention 何时能完全隐藏通信？</a></li><li class="toc-h2"><a href="#04-因果掩码负载失衡与-zig-zag-配对证明">04 因果掩码负载失衡与 Zig-Zag 配对证明</a></li><li class="toc-h2"><a href="#05-通信重叠实现对比all-gather-vs-ring-p2p">05 通信重叠实现对比：All-Gather vs Ring P2P</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

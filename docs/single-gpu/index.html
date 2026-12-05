@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>第一步：在单张 GPU 上训练 · 完整译文版 · Ultra-Scale Playbook</title>
+  <meta name="description" content="显存组成剖析、激活重计算与梯度累积" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Ultra-Scale Playbook<span>完整译文版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/single-gpu/" class="">交互精学版</a>
+        <a href="./" class="active">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://huggingface.co/spaces/nanotron/ultrascale-playbook" target="_blank" rel="noopener">原文 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/ultrascale-playbook-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">概览与单卡</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">P0</span><span>导言与总览</span></a>
+<a class="nav-link active" href="../single-gpu/"><span class="nav-part">P1</span><span>单卡训练基础</span></a>
+<div class="sidebar-group-title">5D 并行技术</div>
+<a class="nav-link" href="../data-parallelism/"><span class="nav-part">P2</span><span>数据并行与 ZeRO</span></a>
+<a class="nav-link" href="../tensor-parallelism/"><span class="nav-part">P3</span><span>张量与序列并行</span></a>
+<a class="nav-link" href="../context-parallelism/"><span class="nav-part">P4</span><span>上下文并行</span></a>
+<a class="nav-link" href="../pipeline-parallelism/"><span class="nav-part">P5</span><span>流水线并行</span></a>
+<div class="sidebar-group-title">全局与选型</div>
+<a class="nav-link" href="../5d-parallelism/"><span class="nav-part">P6</span><span>专家并行与 5D 全景</span></a>
+<a class="nav-link" href="../best-config/"><span class="nav-part">P7</span><span>寻找最优训练配置</span></a>
+<div class="sidebar-group-title">底层与附录</div>
+<a class="nav-link" href="../gpu-deep-dive/"><span class="nav-part">P8</span><span>深入 GPU 底层与 FP8</span></a>
+<a class="nav-link" href="../appendix/"><span class="nav-part">P9</span><span>总结、参考与附录 A0–A3</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 1 · 完整译文版</div>
+        <h1 class="chapter-title">第一步：在单张 GPU 上训练</h1>
+        <p class="chapter-subtitle">显存组成剖析、激活重计算与梯度累积</p>
+        <div class="chapter-meta">
+          <span>原著：Hugging Face Nanotron 团队（Nouamane Tazi 等, 2025）</span>
+          <span>·</span>
+          <a href="../guide/single-gpu/">切换至交互精学版 →</a>
+          <span>·</span>
+          <a href="https://huggingface.co/spaces/nanotron/ultrascale-playbook" target="_blank" rel="noopener">Hugging Face 原版 ↗</a>
+        </div>
+      </header>
+      <article class="prose"><blockquote>
+<p><strong>🎧 原版播客提示</strong>：Hugging Face 原版页面在本章开头附带了一段由 NotebookLM 生成的双人讨论音频。如果你希望在阅读时获得播客般的伴读体验，可前往原版页面边听边读。</p>
+</blockquote>
+<p>在将训练扩展到多张 GPU 之前，我们先快速回顾一下模型训练最基础的流程。在单张 GPU 上训练模型时，一个标准的训练步（training step）通常包含三个阶段：</p>
+<ol>
+<li><strong>前向传播（Forward Pass）</strong>：将输入数据送入模型，逐层计算得到输出；</li>
+<li><strong>反向传播（Backward Pass）</strong>：根据损失计算各层参数的梯度；</li>
+<li><strong>优化器更新（Optimization Step）</strong>：利用计算出的梯度更新模型参数。</li>
+</ol>
+<blockquote>
+<p>后面我们会看到，在分布式训练中这些步骤可能会重复执行或彼此交错，但现在先从最简单的情形开始。</p>
+</blockquote>
+<p>单卡单步训练的大致流程如下所示：</p>
+<figure class="book-figure"><img src="../assets/images/first_steps_simple_training.svg" alt="单卡单步训练流程示意图：上方与底部的方框代表模型连续的各层，粉色方框代表反向传播阶段为每一层计算出的对应梯度" loading="lazy" /><figcaption>单卡单步训练流程示意图：上方与底部的方框代表模型连续的各层，粉色方框代表反向传播阶段为每一层计算出的对应梯度</figcaption></figure>
+<p>在上图中，最上方一行的方框可以视作模型中依次排列的各个网络层（最后一行同理），而粉色方框则对应反向传播期间计算出的各层梯度。</p>
+<p><strong>批次大小（Batch Size，$bs$）</strong> 是模型训练中最关键的超参数之一，它同时影响模型的<strong>收敛效果</strong>与<strong>训练吞吐量</strong>。</p>
+<p>在训练初期，较小的批次大小有助于模型在损失曲面上更快地移动，迅速到达较优的学习区域。但随着训练推进，小批次会让梯度估计持续带有较大噪声，模型可能无法收敛到最优的最终性能。而在另一极端，过大的批次大小虽然能给出非常精确的梯度估计，却往往会降低每个训练 token 的利用效率，使收敛变慢，甚至浪费算力。关于这一主题的早期精彩讨论，可以参考 OpenAI 关于大批次训练的论文<a class="cite-ref" id="citeref-mccandlish2018largebatchtraining" href="#ref-mccandlish2018largebatchtraining" title="An Empirical Model of Large-Batch Training">[Sam McCandlish et al., 2018]</a>，以及 MiniMax-01 <a href="https://filecdn.minimax.chat/_Arxiv_MiniMax_01_Report.pdf">技术报告</a>的第 4.2 节。</p>
+<blockquote>
+<p>例如，在 DeepSeek-V3/R1 的训练过程中<a class="cite-ref" id="citeref-deepseekai2024deepseekv3technicalreport" href="#ref-deepseekai2024deepseekv3technicalreport" title="DeepSeek-V3 Technical Report">[DeepSeek-AI et al., 2024]</a>：“批次大小在前 469B tokens 的训练阶段从 3,072 条输入序列逐步增大到 15,360 条，此后在剩余训练中一直保持在 15,360 条输入样本。”</p>
+</blockquote>
+<p>批次大小还会直接影响在给定文本数据集上完成训练所需的时间：批次大小越小，遍历相同数量样本所需的优化器更新步数就越多。优化器步（optimizer step）在计算时间上开销不菲，因此与大批次相比，总训练时间会相应拉长。话虽如此，在最优批次大小附近，通常可以在相当宽的范围内调整批次大小而不会对模型性能造成重大影响——也就是说，最终模型性能在最优批次附近对具体批次数值的敏感度通常较低。</p>
+<p>在 LLM 预训练社区中，批次大小通常以 <strong>token 数量</strong>而非样本条数来报告（$bst$ = Batch Size in Tokens）。这样做的好处是，训练统计口径基本独立于训练时具体采用的输入序列长度。</p>
+<p>在最简单的单机单卡训练场景下，以样本数计的 $bs$ 与以 token 数计的 $bst$ 可通过模型输入序列长度（$seq$）换算如下：</p>
+<p>\[
+bst = bs \times seq
+\]</p>
+<p>从这里开始，我们将以样本数为单位书写批次大小公式；需要换算为 token 单位时，只需乘以序列长度即可。</p>
+<p>近期主流 LLM 训练的批次大小“甜点区”通常在 <strong>400 万至 6,000 万 tokens/步</strong>（4–60M tokens）的量级。多年来，批次大小与训练语料规模都在稳步增长：Llama 1 在 1.4 万亿 tokens 上训练时使用的批次大小约为 4M tokens，而 DeepSeek 在 14 万亿 tokens 上训练时使用的批次大小则达到了约 60M tokens。</p>
+<p><strong>当我们试图将模型训练扩展到如此庞大的批次大小时，第一个拦路虎已经迎面而来：显存溢出（Out-of-Memory, OOM）。当单张 GPU 的显存不足以容纳目标批次大小的完整一个 batch 时，我们该怎么办？</strong></p>
+<p>让我们先快速搞清楚究竟是什么导致了 OOM。这能帮我们建立起关于模型训练显存需求的直觉。</p>
+<h2 id="transformer-中的显存占用">Transformer 中的显存占用</h2>
+<p>在训练神经网络模型时，GPU 显存中主要存放以下四类对象：</p>
+<ul>
+<li><strong>模型权重（Model weights）</strong></li>
+<li><strong>模型梯度（Model gradients）</strong></li>
+<li><strong>优化器状态（Optimizer states）</strong></li>
+<li><strong>用于计算梯度的激活值（Activations）</strong></li>
+</ul>
+<blockquote>
+<p><strong>📝 注</strong>：你可能以为只要按公式算就能精确得出一个模型的显存占用，但实际上还有几项额外的显存开销会让精确估算变得困难：</p>
+<ul>
+<li><strong>CUDA 核函数（CUDA Kernels）</strong> 通常需要占用 1–2 GB 显存。你可以运行 <code>import torch; torch.ones((1, 1)).to(&quot;cuda&quot;)</code>，再用 <code>nvidia-smi</code> 查看显存占用，很快就能验证这一点。</li>
+<li><strong>其余零散开销</strong>：包括缓冲区（buffers）、中间临时结果，以及由于显存碎片（fragmentation）而无法被有效利用的空间。</li>
+</ul>
+<p>由于这两项通常规模较小且近似为常数，后续分析中我们将暂且忽略它们。</p>
+</blockquote>
+<p>上述四类对象均以<strong>张量（tensor）</strong>形式存储，而张量的显存大小由其<strong>形状（shape）</strong>与<strong>精度（precision）</strong>共同决定。<strong>形状</strong>取决于批次大小、序列长度、模型隐藏维度、注意力头数、词表大小以及后文将介绍的模型分片方式等超参数；<strong>精度</strong>则指 FP32、BF16 或 FP8 等数值格式，它们存储单个数值分别需要 4 字节、2 字节或 1 字节。关于不同数值精度及其权衡，我们将在<a href="../gpu-deep-dive/">混合精度训练</a>一节中展开深入讨论；眼下只需记住：不同格式带来的显存需求各不相同，会直接影响上述各项的显存开销。</p>
+<p>那么，如何根据这些变量快速摸清显存占用情况？最直接的方法之一就是实测剖析。</p>
+<h3 id="剖析显存占用时间线">剖析显存占用时间线</h3>
+<p>借助 PyTorch Profiler，我们可以直观地观察整个训练过程中显存是如何动态分配的。可以看到，显存占用并非一成不变的静态值，而是在训练期间乃至单个训练步内部剧烈波动：</p>
+<blockquote>
+<p>关于如何对自己的模型执行性能与显存剖析，请参阅<a href="../appendix/">附录 A1：分布式训练性能剖析</a>中的分步指南。</p>
+</blockquote>
+<div class="plotly-embed"><iframe src="../assets/data/benchmarks/memory-profile.html" title="单卡训练显存时间线剖析" data-height="540" style="height:540px;" loading="lazy"></iframe></div>
+<p>显然，第一个训练步的显存曲线与后续各步截然不同。不过在解释原因之前，我们先看一个典型训练步的通用结构：首先，在前向传播阶段，激活值迅速攀升；随后进入反向传播阶段，梯度逐步累积，而用于计算梯度的已存激活值则随着反向传播的推进被逐层释放；最后执行优化器更新，此时需要完整梯度参与运算，并更新优化器状态，随后开启下一个前向传播步。</p>
+<p>为什么第一个训练步看上去不一样？可以看到，第一步中激活值迅速上升后进入了一段平台期。这是因为在第一步中，PyTorch 缓存分配器（caching allocator）会做大量准备工作，预先规划显存块分配，以便后续步骤无需反复搜索空闲显存块，从而大幅加速后续训练步（详见 <a href="https://zdevito.github.io/2022/08/04/cuda-caching-allocator.html">Zach 的博客</a>）。此外，第一步结束时优化器状态首次创建并常驻显存，这整体抬高了后续所有训练步的显存基线。</p>
+<blockquote>
+<p>你是否遇到过“第一个训练步跑通了，却在第二步突然 OOM”的情况？原因正是第一步结束后优化器状态的生成与常驻拉高了显存基线。</p>
+</blockquote>
+<p>有了对显存动态变化的初步认知后，我们就会发现：大规模训练扩展的核心问题，往往在于<strong>如何在把各项显存（激活值、参数、梯度、优化器状态）压进 GPU 显存上限的同时，最大化计算效率</strong>。</p>
+<h3 id="权重梯度与优化器状态的显存">权重、梯度与优化器状态的显存</h3>
+<p>我们先来看清单中的前三项：模型权重、梯度与优化器状态。它们的显存需求其实相当容易估算。</p>
+<p>对于一个标准的 Transformer LLM，其参数总数可由<a href="https://michaelwornow.net/2024/01/18/counting-params-in-transformer">以下公式</a>给出：</p>
+<p>\[
+N = h \cdot v + L \cdot (12 h^2 + 13 h) + 2h
+\]</p>
+<blockquote>
+<p>此处排除了固定位置编码的参数量，因为现代模型不再使用固定位置嵌入。</p>
+</blockquote>
+<p>公式中，$h$ 表示隐藏维度（hidden dimension），$v$ 表示词表大小（vocabulary size），$L$ 表示模型层数。观察上式不难发现，当隐藏维度较大时，起主导作用的是 $h^2$ 项——因为随着模型参数规模扩大，它是唯一呈平方级增长的项。</p>
+<p>参数和梯度的显存需求只需用参数总数乘以每个参数占用的字节数即可。在传统的全精度（FP32）训练中，参数和梯度各自占用 4 字节；若使用 Adam 优化器，还需存储一阶矩（动量，momentum）与二阶矩（方差，variance），每项再增加 4 字节，即每个参数共增加 8 字节。汇总如下：</p>
+<p>\[
+\begin{aligned}
+m_{\text{params}} &= 4 \cdot N \\
+m_{\text{grad}} &= 4 \cdot N \\
+m_{\text{opt}} &= (4 + 4) \cdot N
+\end{aligned}
+\]</p>
+<p>现在看看改用低精度后会发生什么。出于数值稳定性考虑（详见后文<a href="../gpu-deep-dive/">混合精度训练</a>章节），我们通常不会使用纯低精度训练，而是采用高低精度结合的<strong>“混合精度（mixed precision）”</strong>训练<a class="cite-ref" id="citeref-micikevicius2018mixedprecisiontraining" href="#ref-micikevicius2018mixedprecisiontraining" title="Mixed Precision Training">[Paulius Micikevicius et al., 2018]</a>。如今混合精度训练的默认配置通常是用 BF16 执行绝大部分计算——每个参数和梯度各占 2 字节——同时在 FP32 下保留一份额外的模型权重（以及可选的梯度副本，若两者均保留 FP32 副本则权重与梯度合计占 12 字节/参数）。除此之外，还必须存储优化器状态：对于 Adam 优化器，动量与方差通常以 FP32 存储以保障数值稳定，各占 4 字节。</p>
+<blockquote>
+<p>后面讲到 <a href="../data-parallelism/">ZeRO 方法</a>时，我们还会进一步展开这些细节。</p>
+</blockquote>
+<p>标准 BF16 混合精度（不含额外 FP32 梯度副本）的显存汇总如下：</p>
+<p>\[
+\begin{aligned}
+m_{\text{params}} &= 2 \cdot N \\
+m_{\text{grad}} &= 2 \cdot N \\
+m_{\text{params\_fp32}} &= 4 \cdot N \\
+m_{\text{opt}} &= (4 + 4) \cdot N
+\end{aligned}
+\]</p>
+<blockquote>
+<p><strong>📝 注</strong>：部分训练库会将梯度以 FP32 存储或累积，这会额外增加 $m_{\text{grad\_fp32}} = 4 \cdot N$ 的显存开销（注：原书此处符号写作 $m_{\text{params\_fp32}} = 4 \cdot N$，实指额外的 FP32 梯度存储）。例如 Nanotron 就采用了这一做法，因为 <code>bf16</code> 在表示极小数值时精度损失严重，而我们始终将训练稳定性置于首位。更多细节可参考 <a href="https://github.com/microsoft/DeepSpeed/issues/1773">该 DeepSpeed Issue</a>。</p>
+</blockquote>
+<blockquote>
+<p><strong>📝 注</strong>：参数的那份 FP32 副本（$m_{\text{params\_fp32}}$）在文献和代码库中常被称为<strong>“主权重（master weights）”</strong>。</p>
+</blockquote>
+<p>有趣的是，混合精度本身并<strong>不会节省</strong>静态总显存——它只是把显存以不同方式重新分配给了权重、梯度和优化器三部分；如果在 FP32 中累积梯度，甚至还会比纯 FP32 训练多出 4 字节/参数。尽管如此，混合精度依然极具优势，因为以半精度执行前向/反向传播能够：（1）调用 GPU 上高度优化的低精度计算单元，获得显著的计算加速；（2）将前向传播产生的<strong>激活值显存</strong>减半，而正如前后的图表所示，激活值往往占据了显存开销的极大比重。</p>
+<p>让我们直观感受一下不同规模模型所需的静态显存总量（纯 FP32 与不含 FP32 梯度累积的 BF16 混合精度总值相同）：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th><strong>模型参数量</strong></th>
+<th><strong>FP32 或 BF16（无 FP32 梯度累积）</strong></th>
+<th><strong>BF16（含 FP32 梯度累积）</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1B</td>
+<td>16 GB</td>
+<td>20 GB</td>
+</tr>
+<tr>
+<td>7B</td>
+<td>112 GB</td>
+<td>140 GB</td>
+</tr>
+<tr>
+<td>70B</td>
+<td>1120 GB</td>
+<td>1400 GB</td>
+</tr>
+<tr>
+<td>405B</td>
+<td>6480 GB</td>
+<td>8100 GB</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p>使用 FP8 替代 BF16 训练可以进一步降低显存占用，但稳定性相对较差，目前仍是极为活跃的研究方向（参见<a href="https://x.com/xariusrke/status/1826669126955278401">这条推文</a>），我们会在后文详细讨论。</p>
+</blockquote>
+<p>从上表可见，模型规模刚刚达到 <strong>7B</strong>（！），仅权重、梯度和优化器状态三项之和就已经高达 112–140 GB，远超典型单张 GPU 的显存容量（例如 H100 为 80 GB）。</p>
+<p>不过现在，我们先继续聚焦在单卡能放下的模型上，看看显存预算中的最后一位重量级成员：<strong>激活值显存</strong>。你也可以使用下方基于原版 Nanotron <code>memory.js</code> 汉化的交互式预测器，实时探索不同模型、微批次、序列长度、重计算策略及并行配置下的四类显存构成：</p>
+<div class="interactive-widget" data-widget="hf-memory-predictor"></div>
+<h3 id="激活值显存">激活值显存</h3>
+<p>相比权重、梯度和优化器状态，激活值显存的估算要复杂一些，部分原因在于它直接依赖于模型的输入。如果你不太确定为什么反向传播需要保存激活值，<a href="https://www.determined.ai/blog/act-mem-2">这篇博客</a>是一份很好的快速复习材料。通过仔细梳理反向传播的计算过程，我们可以估算出混合精度训练下激活值所需的总显存，得到如下公式：</p>
+<p>\[
+m_{\text{act}} = L \cdot seq \cdot bs \cdot h \cdot \left(34 + \frac{5 \cdot n_{\text{heads}} \cdot seq}{h}\right)
+\]</p>
+<p>其中，$L$ 为层数，$seq$ 为序列长度，$bs$ 为以样本数计的批次大小，$h$ 为模型隐藏维度，$n_{\text{heads}}$ 为注意力头数。</p>
+<p>关于公式中各项系数的精确推导，可以查阅 NVIDIA 关于激活重计算的原始论文<a class="cite-ref" id="citeref-korthikanti2022recomputation" href="#ref-korthikanti2022recomputation" title="Reducing Activation Recomputation in Large Transformer Models">[Vijay Korthikanti et al., 2022]</a>——其核心工作就是逐一清点单个 Transformer 层内每两个算子之间所有中间激活张量的大小。</p>
+<p>这里有一个值得注意的关键现象：对于固定模型，激活显存并非静态常数，而是<strong>随批次大小线性增长，并随序列长度呈平方级增长</strong>。这意味着当我们增大批次大小或拉长训练序列时，激活显存将是率先“爆炸”的部分。利用上述公式，我们可以画出不同序列长度下 Llama 系列模型（<code>bs=1</code>）的显存占比变化：</p>
+<div class="plotly-embed"><iframe src="../assets/data/benchmarks/memusage_activations.html" title="不同序列长度下的激活显存占比" data-height="460" style="height:460px;" loading="lazy"></iframe></div>
+<p>这组图表讲述了一个极具冲击力的事实：当序列较短（或批次较小）时，激活显存几乎可以忽略不计；但从大约 <strong>2K–4K tokens</strong> 起，激活值开始占据可观的显存比例，而参数、梯度和优化器状态的显存占用基本独立于序列长度和批次大小。</p>
+<p><strong>当输入 token 总数较大（即大批次或长序列）时，激活值会遥遥领先地成为最大的显存负担。</strong></p>
+<p>那么，有没有办法驯服这场“激活爆炸”？问得好！</p>
+<p>现在该请出我们的第一件武器——<strong>激活重计算（Activation Recomputation）</strong>——来给激活显存封顶。它是当今大模型训练工具箱中不可或缺的基础技术。</p>
+<h2 id="激活重计算">激活重计算</h2>
+<p><strong>激活重计算（Activation Recomputation）</strong>——也常被称为<em>梯度检查点（Gradient Checkpointing）</em>或<em>重物化（Rematerialization）</em>——的核心思想是在前向传播时主动丢弃部分激活值以节省显存，并在反向传播阶段花费少量额外算力按需将其重新计算出来。在不使用重计算时，我们必须保存每两个可学习算子（如前馈网络、LayerNorm 等）之间的所有隐藏状态，以供反向传播计算梯度使用。而启用重计算后，我们通常只在模型架构中的少数几个关键节点保存激活值，将其余激活全部丢弃；到了反向传播时，再从距离最近的已存检查点出发，重新执行一小段前向计算来恢复所需激活——本质上就是<strong>以计算换显存（trade compute for memory）</strong>。其工作方式大致如下：</p>
+<figure class="book-figure"><img src="../assets/images/activation_recomputation.svg" alt="激活重计算示意图：仅在关键检查点保留激活值，反向传播阶段从最近检查点重新计算所需中间激活" loading="lazy" /><figcaption>激活重计算示意图：仅在关键检查点保留激活值，反向传播阶段从最近检查点重新计算所需中间激活</figcaption></figure>
+<p>选择保存哪些关键激活值，主要有以下两种策略：</p>
+<ul>
+<li><strong>全量重计算（Full）</strong>：在 Transformer 模型每两层之间的交界处设置检查点。这种策略之所以称为 <code>full</code>，是因为在反向传播时需要为每一层重新做一遍完整的前向传播，相当于在反向阶段多加了一次完整的前向计算。该策略节省的显存最多，但在计算开销上也最昂贵，通常会带来高达 <strong>30%–40%</strong> 的计算量和时间增长，体感非常明显。</li>
+<li><strong>选择性重计算（Selective）</strong>：通常我们可以做得比全量重计算更聪明。重计算论文<a class="cite-ref" href="#ref-korthikanti2022recomputation" title="Reducing Activation Recomputation in Large Transformer Models">[Vijay Korthikanti et al., 2022]</a>的作者做了一项细致的分析，专门研究哪些激活值<strong>显存膨胀最大、但重算所需的 FLOPs 成本最低</strong>。结果发现，<strong>注意力（Attention）模块内部的中间计算</strong>恰好属于这一类——因此我们通常可以丢弃注意力内部的激活，而把计算昂贵的前馈网络（FFN）激活保留下来。在 GPT-3（175B）模型上，这一策略仅以 <strong>2.7% 的计算代价，就换来了 70% 的激活显存削减</strong>。</li>
+</ul>
+<blockquote>
+<p>在 DeepSeek-V3 等近期模型中，除了采用选择性检查点外，还通过所谓的<strong>“多头潜在注意力（Multi-Head Latent Attention, MLA）”</strong>进一步压缩了需要存储的注意力激活尺寸，从而优化激活显存占用。</p>
+</blockquote>
+<p>让我们看看在实践中重计算策略能将显存占用压低到何种程度，以及选择性重计算是如何在显存节省与重算开销之间取得绝佳平衡的：</p>
+<div class="plotly-embed"><iframe src="../assets/data/benchmarks/memory-recomputation.html" title="无重计算 vs 选择性 vs 全量激活重计算显存对比" data-height="480" style="height:480px;" loading="lazy"></iframe></div>
+<p>图中还可以清晰地看到另一条趋势：对于<strong>参数量较小的模型</strong>，长序列激活在总显存中占比更高，因此激活重计算带来的收益也更加显著。</p>
+<blockquote>
+<p><strong>📝 注：HFU 与 MFU 的区别</strong></p>
+<p>在评估一套训练方案对 GPU/TPU/加速器的利用效率时，通常需要把重计算也纳入总浮点运算量（FLOPs），再与加速器的理论峰值算力（FLOPS，每秒浮点运算次数）对比。将重计算纳入单步训练总运算量后得到的数值称为<strong>“硬件 FLOPs（hardware FLOPs）”</strong>，即加速器实际执行的运算总数；将其除以单步耗时（秒）得到实测硬件 FLOPS，再除以加速器理论峰值 FLOPS，就得到 <strong>硬件算力利用率（Hardware FLOPS Utilization, HFU）</strong>。</p>
+<p>然而，归根结底真正重要的是在给定数据集上完成训练所需的端到端总时间。举例来说，在对比不同 GPU/TPU/加速器时，如果某款硬件拥有更大的显存从而可以跳过重计算，尽管它每秒执行的实际总运算数更低（HFU 更低），但端到端训练却更快，它理应得到奖励而非惩罚。因此，业界引入了另一个指标——<strong>模型算力利用率（Model FLOPS Utilization, MFU）</strong>。与 HFU 不同，MFU 仅计入模型完成前向与反向传播所<strong>必需</strong>的理论运算量，而不包含激活重计算带来的额外 FLOPs。因此，MFU 更贴近模型本身的真实训练效率，而非特定实现细节的副产品。</p>
+</blockquote>
+<p>如今绝大多数训练框架都采用了 <strong>FlashAttention</strong>（后文<a href="../gpu-deep-dive/">FlashAttention 1–3</a>一节会详细介绍），它在优化策略中原生集成了激活重计算——在反向传播时重新计算注意力分数与注意力矩阵，而不在显存中存储它们。因此，只要使用了 FlashAttention，你实际上就已经自动享受到了选择性重计算的红利。</p>
+<p><strong>正如你现在已经理解的：激活重计算虽然因重算略微增加了 FLOPs，却大幅降低了显存访问开销。</strong></p>
+<p>这种权衡在高速片上显存有限的硬件（如 GPU）上尤为划算——因为在 GPU 上，访存往往比计算慢得多。因此，尽管引入了额外运算，激活重计算在大幅削减显存占用的同时，整体上甚至常常带来<strong>更快的执行速度</strong>。</p>
+<p>掌握了重计算之后，我们已经能像上面图表那样有效驯服激活显存！</p>
+<p>不过，激活显存依然与批次大小呈线性关系，而上面柱状图中的所有测算都是基于 <code>bs=1</code> 的。一旦我们把批次大小拉大，显存问题还是会卷土重来。别灰心——我们工具箱里还有第二件利器：<strong>梯度累积（Gradient Accumulation）</strong>！</p>
+<h2 id="梯度累积">梯度累积</h2>
+<p>梯度累积是一种非常直截了当的防显存爆炸技术：把一个大批次拆分成若干个<strong>微批次（micro-batch）</strong>。我们对每个微批次依次执行前向和反向传播以计算梯度，并如其名所示，把所有微批次的梯度累加起来，最后统一执行一次优化器更新。在实践中，优化器步使用的是梯度的<strong>均值</strong>而非总和，从而保证更新幅度独立于梯度累积的步数。</p>
+<p>我们将单次前向传播处理的批次大小称为 <strong>微批次大小（micro-batch size，$mbs$）</strong>，而将相邻两次优化器更新之间处理的总批次大小称为 <strong>全局批次大小（global batch size，$gbs$）</strong>。如果每执行 8 次前向/反向传播才做一次优化器更新，那么全局批次大小就是微批次大小的 8 倍。</p>
+<p>至此，我们所说的“全局批次大小”对应的正是前文为简明起见笼统称作“批次大小”的概念（现在我们把术语精确化，以避免歧义）。</p>
+<p>启用梯度累积后，全局批次大小可表示为：</p>
+<p>\[
+bs = gbs = mbs \times grad\_acc
+\]</p>
+<p>借助梯度累积，我们可以在<strong>显存占用保持恒定</strong>的前提下，将有效批次大小一路扩展到任意大（乃至“超越无限”！）。同时，梯度累积也可以与激活重计算无缝叠加，进一步压低显存需求。</p>
+<figure class="book-figure"><img src="../assets/images/gradaccumulation_diag.png" alt="梯度累积流程示意图：依次对多个微批次执行前向和反向传播并累加梯度，全部微批次完成后执行一次优化器更新" loading="lazy" /><figcaption>梯度累积流程示意图：依次对多个微批次执行前向和反向传播并累加梯度，全部微批次完成后执行一次优化器更新</figcaption></figure>
+<blockquote>
+<p>使用梯度累积意味着我们需要维护在整个训练步期间持续存在的梯度累积缓冲区；而在不使用梯度累积时，反向传播一边计算梯度一边释放激活显存，因此峰值显存会相对更低一些。</p>
+</blockquote>
+<p>梯度累积通过将大批次拆分为较小的微批次依次处理，成功压制了随批次大小线性膨胀的激活显存——显存中同一时刻只需保留<strong>单个微批次</strong>的激活值，从而显著降低了整体激活显存峰值。</p>
+<p><strong>然而，梯度累积有一个明显的代价：每次优化器更新都需要串行执行多次连续的前向与反向传播，这会成倍拉长单步计算耗时，拖慢整体训练速度。天下没有免费的午餐！</strong></p>
+<p>不过，如果你一直紧跟思路，想必已经敏锐地察觉到了：<strong>每个微批次的前向和反向传播其实完全可以并行运行！</strong> 它们彼此独立，唯一的区别只是输入样本不同。看来，是时候把我们的训练从单卡扩展到多张 GPU 上了！</p>
+<p>不过在迈向多卡之前，我们先快速认识一下分布式训练工具箱中最实用的工具之一——<strong>性能剖析器（Profiler）</strong>——看看如何将计算与通信过程可视化。在后续章节中，它将成为我们理解并验证 GPU 间通信、计算行为以及定位性能瓶颈的得力助手。</p>
+<h3 id="剖析-gpu-计算与通信">剖析 GPU 计算与通信</h3>
+<p>PyTorch 原生内置的 <a href="https://pytorch.org/tutorials/recipes/recipes/profiler_recipe.html">Profiler</a> 能够精确追踪并可视化训练期间 CPU 与 GPU 上发生的一切。其典型用法如下：</p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">with</span> torch.profiler.profile(
+    activities=[
+        torch.profiler.ProfilerActivity.CPU,
+        torch.profiler.ProfilerActivity.CUDA,
+    ],
+    schedule=torch.profiler.schedule(wait=<span class="hljs-number">1</span>, warmup=<span class="hljs-number">1</span>, active=<span class="hljs-number">3</span>),
+    on_trace_ready=torch.profiler.tensorboard_trace_handler(<span class="hljs-string">&#x27;./log/profile&#x27;</span>),
+    with_stack=<span class="hljs-literal">True</span>
+) <span class="hljs-keyword">as</span> prof:
+    <span class="hljs-keyword">for</span> step <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(steps):
+        train_step()
+        prof.step()
+</code></pre>
+<p>运行后会生成一份轨迹文件（trace），可在 TensorBoard 或 Chrome 的 <code>chrome://tracing</code>（或 Perfetto）中打开查看。这份轨迹清晰地展示了：</p>
+<ul>
+<li>CPU 线程如何异步向 GPU 发射算子核（kernels）；</li>
+<li>多条 CUDA 流（CUDA streams）如何并行处理计算与通信任务；</li>
+<li>每个算子核的执行耗时以及显存分配情况。</li>
+</ul>
+<figure class="book-figure"><img src="../assets/images/profile_trace_annotated.png" alt="PyTorch Profiler 轨迹示例：CPU 线程异步向 GPU 发射算子核，计算核与通信算子在不同 CUDA 流上并行执行" loading="lazy" /><figcaption>PyTorch Profiler 轨迹示例：CPU 线程异步向 GPU 发射算子核，计算核与通信算子在不同 CUDA 流上并行执行</figcaption></figure>
+<p>借助这份轨迹，我们可以精准识别各类性能瓶颈：</p>
+<ul>
+<li>本可以重叠执行、却串行排队的计算与通信操作；</li>
+<li>因等待数据传输而产生的 GPU 空闲气泡；</li>
+<li>CUDA 同步阻塞以及 CPU 与 GPU 之间的数据搬运；</li>
+<li>CPU 侧的算子核发射开销（kernel launch overhead）。</li>
+</ul>
+<p>理解这些执行模式对于优化分布式训练性能至关重要。例如，轨迹图可以一目了然地告诉我们：梯度同步是否如后文将要讨论的那样，真正与反向传播计算实现了重叠。</p>
+<p>现在，让我们换上一台配有几张 GPU 的工作站 🖥️，正式探索第一种分布式扩展技术——<strong>数据并行（Data Parallelism）</strong>。正如我们即将看到的，它本质上就是<strong>梯度累积的并行化版本</strong>。</p>
+</article>
+      
+      <section class="endnotes-section" id="references"><h2>参考文献（References）</h2><ol><li id="ref-mccandlish2018largebatchtraining">Sam McCandlish and Jared Kaplan and Dario Amodei and OpenAI Dota Team. (2018). <strong>An Empirical Model of Large-Batch Training</strong> <a href="https://arxiv.org/abs/1812.06162" target="_blank" rel="noopener">[链接]</a> <a class="fn-back" href="#citeref-mccandlish2018largebatchtraining" title="跳回正文引用处">↩ 返回正文</a></li><li id="ref-deepseekai2024deepseekv3technicalreport">DeepSeek-AI and others. (2024). <strong>DeepSeek-V3 Technical Report</strong> <a href="https://arxiv.org/abs/2412.19437" target="_blank" rel="noopener">[链接]</a> <a class="fn-back" href="#citeref-deepseekai2024deepseekv3technicalreport" title="跳回正文引用处">↩ 返回正文</a></li><li id="ref-micikevicius2018mixedprecisiontraining">Paulius Micikevicius and Sharan Narang and Jonah Alben and Gregory Diamos and Erich Elsen and David Garcia and Boris Ginsburg and Michael Houston and Oleksii Kuchaiev and Ganesh Venkatesh and Hao Wu. (2018). <strong>Mixed Precision Training</strong> <a href="https://arxiv.org/abs/1710.03740" target="_blank" rel="noopener">[链接]</a> <a class="fn-back" href="#citeref-micikevicius2018mixedprecisiontraining" title="跳回正文引用处">↩ 返回正文</a></li><li id="ref-korthikanti2022recomputation">Vijay Korthikanti and Jared Casper and Sangkug Lym and Lawrence McAfee and Michael Andersch and Mohammad Shoeybi and Bryan Catanzaro. (2022). <strong>Reducing Activation Recomputation in Large Transformer Models</strong> <a href="https://arxiv.org/abs/2205.05198" target="_blank" rel="noopener">[链接]</a> <a class="fn-back" href="#citeref-korthikanti2022recomputation" title="跳回正文引用处">↩ 返回正文</a></li></ol></section>
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../index.html"><span class="pager-dir">← 上一章 (Part 0)</span><span class="pager-title">导言与总览</span></a>
+        <a class="pager-card next" href="../data-parallelism/"><span class="pager-dir">下一章 (Part 2) →</span><span class="pager-title">数据并行与 ZeRO</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#transformer-中的显存占用">Transformer 中的显存占用</a></li><li class="toc-h3"><a href="#剖析显存占用时间线">剖析显存占用时间线</a></li><li class="toc-h3"><a href="#权重梯度与优化器状态的显存">权重、梯度与优化器状态的显存</a></li><li class="toc-h3"><a href="#激活值显存">激活值显存</a></li><li class="toc-h2"><a href="#激活重计算">激活重计算</a></li><li class="toc-h2"><a href="#梯度累积">梯度累积</a></li><li class="toc-h3"><a href="#剖析-gpu-计算与通信">剖析 GPU 计算与通信</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

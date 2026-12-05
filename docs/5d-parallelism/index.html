@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>专家并行与 5D 并行全景总结 · 完整译文版 · Ultra-Scale Playbook</title>
+  <meta name="description" content="MoE 路由与五维并行显存/通信/适用场景对照" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Ultra-Scale Playbook<span>完整译文版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="../guide/5d-parallelism/" class="">交互精学版</a>
+        <a href="./" class="active">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://huggingface.co/spaces/nanotron/ultrascale-playbook" target="_blank" rel="noopener">原文 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/ultrascale-playbook-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">概览与单卡</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">P0</span><span>导言与总览</span></a>
+<a class="nav-link" href="../single-gpu/"><span class="nav-part">P1</span><span>单卡训练基础</span></a>
+<div class="sidebar-group-title">5D 并行技术</div>
+<a class="nav-link" href="../data-parallelism/"><span class="nav-part">P2</span><span>数据并行与 ZeRO</span></a>
+<a class="nav-link" href="../tensor-parallelism/"><span class="nav-part">P3</span><span>张量与序列并行</span></a>
+<a class="nav-link" href="../context-parallelism/"><span class="nav-part">P4</span><span>上下文并行</span></a>
+<a class="nav-link" href="../pipeline-parallelism/"><span class="nav-part">P5</span><span>流水线并行</span></a>
+<div class="sidebar-group-title">全局与选型</div>
+<a class="nav-link active" href="../5d-parallelism/"><span class="nav-part">P6</span><span>专家并行与 5D 全景</span></a>
+<a class="nav-link" href="../best-config/"><span class="nav-part">P7</span><span>寻找最优训练配置</span></a>
+<div class="sidebar-group-title">底层与附录</div>
+<a class="nav-link" href="../gpu-deep-dive/"><span class="nav-part">P8</span><span>深入 GPU 底层与 FP8</span></a>
+<a class="nav-link" href="../appendix/"><span class="nav-part">P9</span><span>总结、参考与附录 A0–A3</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 6 · 完整译文版</div>
+        <h1 class="chapter-title">专家并行与 5D 并行全景总结</h1>
+        <p class="chapter-subtitle">MoE 路由与五维并行显存/通信/适用场景对照</p>
+        <div class="chapter-meta">
+          <span>原著：Hugging Face Nanotron 团队（Nouamane Tazi 等, 2025）</span>
+          <span>·</span>
+          <a href="../guide/5d-parallelism/">切换至交互精学版 →</a>
+          <span>·</span>
+          <a href="https://huggingface.co/spaces/nanotron/ultrascale-playbook" target="_blank" rel="noopener">Hugging Face 原版 ↗</a>
+        </div>
+      </header>
+      <article class="prose"><h2 id="专家并行expert-parallelism">专家并行（Expert Parallelism）</h2>
+<p>这是我们要讨论的最后一种并行策略。在深入之前，如果你此前尚未接触过混合专家（Mixture-of-Experts，MoE）架构，可以先阅读我们早先发布的<a href="https://huggingface.co/blog/moe">这篇简短得多的博客文章</a>，它能帮助你更好地理解 MoE 的整体架构设计。</p>
+<p>混合专家模型近期凭借 GPT-4、Mixtral 以及更近期的 DeepSeek-V3/R1 等模型获得了极高的关注度与影响力。其基本思想是：不再在每一层只放单个前馈网络（Feedforward）模块，而是并列设置多个前馈模块，并将不同的 token 动态路由到其中一个或多个模块进行差异化处理。</p>
+<figure class="book-figure"><img src="../assets/images/ep_moe.png" alt="Switch Transformers 论文中的 MoE 层结构示意图" loading="lazy" /><figcaption>Switch Transformers 论文中的 MoE 层结构示意图</figcaption></figure>
+<p><em>上图：出自 Switch Transformers 论文的 MoE 层示意图</em></p>
+<p>MoE 层的这种结构设计，使得沿专家（experts）维度实施并行化非常直接——我们称之为<strong>专家并行（Expert Parallelism，EP）</strong>。由于各个专家的前馈网络层彼此完全独立，我们可以直接把每个专家的前馈层放到不同的计算节点（worker）上。与张量并行（TP）相比，EP 要轻量得多：我们不需要切分矩阵乘法本身，只需将 token 的隐状态（hidden states）路由发送到对应的专家即可。</p>
+<p>在工程实践中，EP 通常会与其他并行策略结合使用——例如数据并行（Data Parallelism，DP）。这是因为 EP 仅作用于 MoE 层，并不切分输入 token（不同于上下文并行 CP 会沿序列长度维度切分 token）。如果仅使用 EP，各张 GPU 在所有非 MoE 模块上都会执行完全冗余的重复计算。通过将 EP 与 DP 结合，我们可以同时高效地切分模型专家与输入批次（batch），如下方简化示意图所示：</p>
+<figure class="book-figure"><img src="../assets/images/ep_schema.png" alt="专家并行与数据并行结合示意图（来源：A Survey on Mixture of Experts）" loading="lazy" /><figcaption>专家并行与数据并行结合示意图（来源：A Survey on Mixture of Experts）</figcaption></figure>
+<p><em>图片来源：A Survey on Mixture of Experts</em></p>
+<p>不过我们先不急于展开细节——下一节会专门系统性地剖析各种并行策略之间的交互关系，所以如果你暂时还没完全看懂上面这张示意图，也不必担心。</p>
+<p>在实际落地中，要让 EP 高效运转通常离不开一些与模型架构设计紧密耦合的技巧。例如，DeepSeek-V3 在路由器（router）中引入了一项约束，确保每个 token 最多只会被发送到 $M$ 个节点（在他们的设计中 $M = 4$），从而将 token 的分发尽量限制在有限节点内以大幅降低跨机通信开销。尽管专家并行并不是一个全新的概念，但随着 MoE 架构的大规模普及，它正重新成为超大规模训练的核心焦点。</p>
+<p>我们也计划很快在 picotron/nanotron 中补充更完整的 EP 实现示例，敬请期待！</p>
+<h2 id="5d-并行全景总览">5D 并行全景总览</h2>
+<p>恭喜你！到这里，你已经学完了用于扩展大语言模型训练规模的全部 5 种并行策略：</p>
+<ol>
+<li><strong>数据并行（Data Parallelism，DP）</strong>——沿批次（batch）维度切分</li>
+<li><strong>张量并行（Tensor Parallelism，TP）</strong>——沿隐藏层（hidden）维度切分</li>
+<li><strong>序列并行与上下文并行（Sequence and Context Parallelism，SP/CP）</strong>——沿序列（sequence）维度切分</li>
+<li><strong>流水线并行（Pipeline Parallelism，PP）</strong>——沿模型层（model layers）维度切分</li>
+<li><strong>专家并行（Expert Parallelism，EP）</strong>——沿模型专家（model experts）维度切分</li>
+</ol>
+<p>以及可与数据并行结合使用、用于削减显存占用的 3 种 ZeRO 策略：</p>
+<ol>
+<li><strong>ZeRO-1</strong>——在 DP 副本之间切分优化器状态（optimizer states）</li>
+<li><strong>ZeRO-2</strong>——在 DP 副本之间切分优化器状态与梯度（gradients）</li>
+<li><strong>ZeRO-3</strong>——在 DP 副本之间切分优化器状态、梯度与模型参数（parameters）</li>
+</ol>
+<p>看到这里，你大概最关心的问题就是：这些并行策略与 ZeRO 策略彼此之间如何对比、又如何协同交互？换句话说，哪些策略适合高效组合在一起，哪些又应当避免同时叠用？</p>
+<p>让我们逐一梳理它们之间的相似点与相互作用。首先，我们将<strong>流水线并行（PP）</strong>与 <strong>ZeRO-3</strong> 并排放在一起比较，因为二者有着非常相近的设计目标，同时也存在关键差异。</p>
+<p><strong>流水线并行 vs. ZeRO-3</strong> —— PP 与 ZeRO-3 都是将模型权重划分到多张 GPU 上，并沿模型深度轴（depth axis）推进计算与通信的方式（例如在 ZeRO-3 中，我们在计算当前层的同时预取下一层权重）。这意味着在两种策略下，每个设备执行的都是<strong>完整层（full layer）</strong>级别的操作，而不同于 TP 或 EP 在<strong>子层（sub-layer）</strong>粒度上执行计算。</p>
+<p>在下文中，为了表述简便，我们用“一层（a layer）”来统称通常意义上的“一组层（a set of layers，即模型切分的基本单元）”。</p>
+<p>不过，PP 与 ZeRO-3 在实现机制与扩展特性上存在若干显著差异：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>对比维度</th>
+<th><strong>ZeRO-3</strong></th>
+<th><strong>流水线并行（Pipeline Parallelism）</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>每个计算单元存储</td>
+<td>仅存储一层参数的若干分之一</td>
+<td>完整的一层（或连续若干层）</td>
+</tr>
+<tr>
+<td>通信传输的对象</td>
+<td>模型权重（weights）</td>
+<td>中间激活值（activations）</td>
+</tr>
+<tr>
+<td>编排特性</td>
+<td>模型无关（model agnostic）</td>
+<td>模型无关（model agnostic）</td>
+</tr>
+<tr>
+<td>工程实现难点</td>
+<td>处理模型参数分片与动态通信较复杂</td>
+<td>设计高效的流水线调度策略较复杂</td>
+</tr>
+<tr>
+<td>扩展考量</td>
+<td>偏好较大的微批次（$\text{mbs}$）与序列长度（$\text{seq\_len}$）以掩盖通信开销</td>
+<td>偏好较大的梯度累积步数（$\text{grad\_acc}$）以摊薄流水线气泡</td>
+</tr>
+</tbody>
+</table></div>
+<p>如上表所示，ZeRO-3 与 PP 解决的是同一类显存挑战，但采取了截然不同的技术路线；二者的取舍取决于你希望将通信开销集中在<strong>权重</strong>还是<strong>激活值</strong>上。虽然两者在技术上可以组合使用，但在实践中并不常见——因为叠加二者往往需要大幅提高全局批次大小（global batch size）才能摊薄通信成本，从而在全局批次大小、模型规模、网络带宽和训练效率之间制造严峻权衡。如果确实需要同时启用二者，应当将 ZeRO-3 配置为在连续多个 PP 微批次（micro-batches）执行期间把权重常驻显存，以尽可能减少不必要的重复权重通信开销。</p>
+<p>另一方面，专注于切分优化器状态和梯度的 <strong>ZeRO-1</strong> 和 <strong>ZeRO-2</strong>，则可以非常轻松地与流水线并行结合并形成天然互补，组合使用不会引入任何额外的新难题。例如，DeepSeek-V3 的训练就采用了 PP 与 ZeRO-1 的组合。</p>
+<p><strong>张量并行（TP，配合序列并行 SP）</strong> 则与 PP 和 ZeRO-3 天然互补、可无缝叠加。它依托矩阵乘法的分配律，使权重与激活值能够被切分到多卡独立计算后再完成汇总。</p>
+<figure class="book-figure"><img src="../assets/images/5d_nutshell_tp_sp.svg" alt="张量并行与序列并行示意图" loading="lazy" /><figcaption>张量并行与序列并行示意图</figcaption></figure>
+<p>我们在实践中不希望仅靠 TP 来做大规模扩展，主要原因在于前文讨论过的两大局限：第一，TP 的通信操作直接落在计算的关键路径（critical path）上，当并行度超过一定阈值后，通信开销便会迅速占据主导，难以继续良好扩展；第二，与模型无关的 ZeRO 和 PP 不同，TP 需要精细地维护激活值的分片状态——有时沿隐藏维度切分（在 TP 区域内），有时沿序列维度切分（在 SP 区域内）——这使得正确实现它更加繁琐，并且需要深入掌握具体模型结构才能保证全链路切分模式的一致性。</p>
+<p>因此，在组合多种并行策略时，<strong>TP 通常被限定在高速的节点内（intra-node）互联域中</strong>，而 <strong>ZeRO-3 或 PP 则用于跨越低速节点间（inter-node）网络的并行组</strong>——因为 PP 所需的通信带宽更低，而 ZeRO-3 的权重通信更容易与计算重叠隐藏。组合这些技术时的核心考量，在于为每个并行维度合理划分 GPU 通信组，在兼顾 TP 扩展上限的前提下最大化集群吞吐并压低通信开销（例如，确保执行 TP 通信的 GPU 始终位于同一物理节点内部）。</p>
+<p><strong>上下文并行（CP）</strong> 与 <strong>专家并行（EP）</strong> 同样有助于切分激活值（以及专家权重），可以视为 TP 的互补手段。前者专门攻克超长序列训练，后者赋能分布式混合专家训练，且二者可以毫无障碍地直接组合在一起。</p>
+<p><strong>上下文并行（Context Parallelism，CP）</strong> 专门针对超长序列训练的显存难题，沿序列维度将激活值切分到多张 GPU 上。虽然 MLP 和 LayerNorm 等大多数算子可以直接在切分后的局部序列上独立计算，但注意力（attention）层需要跨设备通信，因为每个 token 都需要访问完整序列的 Key/Value。正如我们在 CP 章节中所看到的，这通过将计算与通信重叠的 Ring Attention 模式得以高效处理。当序列长度扩展到极端规模（128k+ tokens）时，即便开启全量激活重计算（full activation recomputation），单张 GPU 上注意力层的显存需求依然会超出上限，此时 CP 的价值就变得不可替代。</p>
+<figure class="book-figure"><img src="../assets/images/5d_nutshell_cp.svg" alt="上下文并行示意图" loading="lazy" /><figcaption>上下文并行示意图</figcaption></figure>
+<p><strong>专家并行（Expert Parallelism，EP）</strong> 专门针对混合专家（MoE）模型的训练挑战，将特化的“专家”模块切分到不同 GPU 上，并在计算过程中动态地将 token 路由至对应专家。EP 中的核心通信原语是 <code>all-to-all</code> 操作，用于将 token 分发到其指定的专家并将计算结果回传汇总。尽管这一操作会引入一定的通信开销，但它能让模型总容量大幅跃升——因为无论在训练还是推理阶段，每个 token 都只需经过总参数量中的一小部分进行计算。在分布式训练与推理中，当模型的专家数量扩展到很大规模时，跨 GPU 切分专家就会发挥显著作用。</p>
+<p>例如，DeepSeek-V3 就使用了多达 256 个专家。</p>
+<figure class="book-figure"><img src="../assets/images/5d_nutshell_ep.svg" alt="专家并行示意图" loading="lazy" /><figcaption>专家并行示意图</figcaption></figure>
+<blockquote>
+<p><strong>注：</strong> 正是由于 EP 与 DP 在输入批次处理方式上的相似性，许多分布式框架实现会将专家并行视作数据并行的一个子群（subgroup）；二者的核心区别在于，EP 通过专门的路由机制将 token 送往不同的特化专家，而不是让所有 GPU 用完全相同的模型副本去处理各自的数据。</p>
+</blockquote>
+<p><strong>作用范围与聚焦模块</strong> —— 让我们快速总结一下不同并行策略对模型各个子模块的主要影响范围：</p>
+<ul>
+<li><strong>张量并行（与序列并行）</strong>通过同时切分权重与激活值，贯穿影响整个模型的计算流程。</li>
+<li><strong>上下文并行</strong>主要作用于注意力层，因为只有那里需要跨序列通信，其余层可以直接在切分后的序列片段上独立运行。</li>
+<li><strong>专家并行</strong>主要影响 MoE 层（即取代标准 MLP 块的稀疏前馈层），而注意力层及其他组件基本保持不变。</li>
+<li><strong>流水线并行与 ZeRO</strong> 并不局限于某类特定子模块；唯一的例外是在流水线并行中需要均衡各阶段的模块与层数分布，因此首层与末层由于额外包含词嵌入（embedding）层和输出头，往往需要特殊配平处理。</li>
+</ul>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th><strong>张量 + 序列并行（TP + SP）</strong></th>
+<th><strong>上下文并行（CP）</strong></th>
+<th><strong>专家并行（EP）</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>沿隐藏维度 / 序列维度切分权重与激活值</td>
+<td>沿序列维度切分激活值</td>
+<td>切分特化专家的权重与激活值</td>
+</tr>
+<tr>
+<td>通信发生于矩阵乘法（列切分 / 行切分线性层）</td>
+<td>通信发生于注意力层的 Key / Value 传递</td>
+<td>通信发生于将 token 路由分发至各专家</td>
+</tr>
+<tr>
+<td>需要针对具体模型定制实现</td>
+<td>除注意力层外基本与模型无关</td>
+<td>除 MoE 层外基本与模型无关</td>
+</tr>
+<tr>
+<td>偏好高带宽的节点内（intra-node）通信</td>
+<td>偏好超长序列长度场景</td>
+<td>仅适用于 MoE 架构模型</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>全景汇总</strong> —— 那么，能不能把前面学过的所有并行技术全部浓缩到一张全景图中呢？当然可以，我们完全接受这个挑战！</p>
+<p>在下方这张汇总架构图中，你可以看到单个 Transformer 层（采用其 MoE 变体）内部的全部激活张量与模块结构，同时清晰标出了我们在前面所有章节里讨论过的各个并行切分方向以及对应的集合通信原语：</p>
+<figure class="book-figure"><img src="../assets/images/5d_full.svg" alt="单层 MoE Transformer 的 5D 并行全景架构与通信原语示意图" loading="lazy" /><figcaption>单层 MoE Transformer 的 5D 并行全景架构与通信原语示意图</figcaption></figure>
+<p>我们还可以并排呈现每种并行策略在显存节省上的<strong>完整全景对比</strong>。下图分别在不同序列长度下，以及在<strong>选择性重计算（selective recomputation，上图）</strong>与<strong>全量重计算（full recomputation，下图）</strong>两种模式下绘制了 Llama 8B 的显存分布，让你直观看到各类并行技术是如何与激活显存相互作用的：</p>
+<figure class="book-figure"><img src="../assets/images/5Dparallelism_8Bmemoryusage.svg" alt="8B 模型在不同序列长度及选择性/全量激活重计算下各并行策略的显存占用全景对比" loading="lazy" /><figcaption>8B 模型在不同序列长度及选择性/全量激活重计算下各并行策略的显存占用全景对比</figcaption></figure>
+<p>最后，让我们用一张高层次总览表为本节收尾，归纳所有并行与 ZeRO 策略的核心显存收益、切分维度以及主要短板：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th><strong>方法</strong></th>
+<th><strong>显存节省主要作用于</strong></th>
+<th><strong>并行 / 切分维度</strong></th>
+<th><strong>主要缺点 / 瓶颈</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>DP</strong></td>
+<td>激活值（通过减小单卡微批次大小）</td>
+<td>批次（Batch）</td>
+<td>受限于最大有效全局批次大小</td>
+</tr>
+<tr>
+<td><strong>PP</strong></td>
+<td>模型参数（及对应静态状态）</td>
+<td>模型层（Model layers）</td>
+<td>存在流水线空闲气泡，调度实现复杂</td>
+</tr>
+<tr>
+<td><strong>TP / SP</strong></td>
+<td>模型参数与激活值</td>
+<td>隐藏维度 / 序列长度</td>
+<td>强依赖高带宽通信（关键路径同步）</td>
+</tr>
+<tr>
+<td><strong>CP</strong></td>
+<td>激活值</td>
+<td>序列长度（Sequence length）</td>
+<td>在注意力模块引入额外跨卡通信开销</td>
+</tr>
+<tr>
+<td><strong>EP</strong></td>
+<td>专家模块参数</td>
+<td>专家维度（Expert dimension）</td>
+<td>仅适用于 MoE 层，且引入路由通信开销</td>
+</tr>
+<tr>
+<td><strong>ZeRO-1</strong></td>
+<td>优化器状态</td>
+<td>在 DP 副本间切分</td>
+<td>引入参数/梯度同步通信开销</td>
+</tr>
+<tr>
+<td><strong>ZeRO-2</strong></td>
+<td>优化器状态与梯度</td>
+<td>在 DP 副本间切分</td>
+<td>引入参数/梯度同步通信开销</td>
+</tr>
+<tr>
+<td><strong>ZeRO-3</strong></td>
+<td>优化器状态、梯度与模型参数</td>
+<td>在 DP 副本间切分</td>
+<td>引入全生命周期参数通信开销</td>
+</tr>
+</tbody>
+</table></div>
+<p>显而易见，没有任何一种并行技术是实现无限扩展的“银弹”，我们在实际训练中往往必须以某种方式将它们有机组合。那么，我们能否提炼出一套清晰实用的决策规则，帮助我们快速找到选择与组合 5D 并行策略的最佳起点呢？这正是我们下一章要深入探讨的主题。</p>
+</article>
+      
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../pipeline-parallelism/"><span class="pager-dir">← 上一章 (Part 5)</span><span class="pager-title">流水线并行</span></a>
+        <a class="pager-card next" href="../best-config/"><span class="pager-dir">下一章 (Part 7) →</span><span class="pager-title">寻找最优训练配置</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#专家并行expert-parallelism">专家并行（Expert Parallelism）</a></li><li class="toc-h2"><a href="#5d-并行全景总览">5D 并行全景总览</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>超大规模训练手册（The Ultra-Scale Playbook） · 交互精学版 · Ultra-Scale Playbook</title>
+  <meta name="description" content="在 GPU 集群上训练大语言模型的系统指南" />
+  <link rel="stylesheet" href="../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="./index.html">Ultra-Scale Playbook<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./index.html" class="active">交互精学版</a>
+        <a href="../index.html" class="">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://huggingface.co/spaces/nanotron/ultrascale-playbook" target="_blank" rel="noopener">原文 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/ultrascale-playbook-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">概览与单卡</div>
+<a class="nav-link active" href="./index.html"><span class="nav-part">P0</span><span>导言与总览</span></a>
+<a class="nav-link" href="./single-gpu/"><span class="nav-part">P1</span><span>单卡训练基础</span></a>
+<div class="sidebar-group-title">5D 并行技术</div>
+<a class="nav-link" href="./data-parallelism/"><span class="nav-part">P2</span><span>数据并行与 ZeRO</span></a>
+<a class="nav-link" href="./tensor-parallelism/"><span class="nav-part">P3</span><span>张量与序列并行</span></a>
+<a class="nav-link" href="./context-parallelism/"><span class="nav-part">P4</span><span>上下文并行</span></a>
+<a class="nav-link" href="./pipeline-parallelism/"><span class="nav-part">P5</span><span>流水线并行</span></a>
+<div class="sidebar-group-title">全局与选型</div>
+<a class="nav-link" href="./5d-parallelism/"><span class="nav-part">P6</span><span>专家并行与 5D 全景</span></a>
+<a class="nav-link" href="./best-config/"><span class="nav-part">P7</span><span>寻找最优训练配置</span></a>
+<div class="sidebar-group-title">底层与附录</div>
+<a class="nav-link" href="./gpu-deep-dive/"><span class="nav-part">P8</span><span>深入 GPU 底层与 FP8</span></a>
+<a class="nav-link" href="./appendix/"><span class="nav-part">P9</span><span>总结、参考与附录 A0–A3</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 0 · 交互精学版</div>
+        <h1 class="chapter-title">超大规模训练手册（The Ultra-Scale Playbook）</h1>
+        <p class="chapter-subtitle">在 GPU 集群上训练大语言模型的系统指南</p>
+        <div class="chapter-meta">
+          <span>原著：Hugging Face Nanotron 团队（Nouamane Tazi 等, 2025）</span>
+          <span>·</span>
+          <a href="../index.html">切换至完整译文版 →</a>
+          <span>·</span>
+          <a href="https://huggingface.co/spaces/nanotron/ultrascale-playbook" target="_blank" rel="noopener">Hugging Face 原版 ↗</a>
+        </div>
+      </header>
+      <article class="prose"><div class="guide-hero-grid">
+  <div class="guide-card accent-red">
+    <div class="guide-card-title">核心约束一 · 显存墙（Memory）</div>
+    <p>硬性门槛：权重、梯度、优化器状态与激活值若超出单卡 HBM（如 H100 80 GB），训练步直接 OOM 无法启动。</p>
+  </div>
+  <div class="guide-card accent-blue">
+    <div class="guide-card-title">核心约束二 · 计算效率（Compute）</div>
+    <p>最大化 GPU 有效算力（MFU），压缩 HBM 搬运、小算子发射与多卡同步等待导致的空转时间。</p>
+  </div>
+  <div class="guide-card accent-amber">
+    <div class="guide-card-title">核心约束三 · 通信开销（Comms）</div>
+    <p>按硬件层次匹配并行维度：高频通信留在节点内 NVLink，跨节点 InfiniBand 通信尽量与计算重叠。</p>
+  </div>
+  <div class="guide-card accent-green">
+    <div class="guide-card-title">三大工程支柱 · 理论 + 代码 + 实测</div>
+    <p>第一性原理推导 + <code>picotron</code>/<code>nanotron</code> 双源码对照 + 最多 512 GPU 上 4,100+ 组实测基准。</p>
+  </div>
+</div>
+<h2 id="01-4100-集群实测全景与本书定位"><span class="step-badge">01</span> 4,100+ 集群实测全景与本书定位</h2>
+<p>开源权重（如 <a href="https://huggingface.co/meta-llama">Llama</a>、<a href="https://huggingface.co/deepseek-ai">DeepSeek</a>）与<a href="https://ai.meta.com/research/publications/the-llama-3-herd-of-models/">技术报告</a>、<a href="https://github.com/deepseek-ai/DeepSeek-R1/blob/main/DeepSeek_R1.pdf">实验报告</a>已经公开，但<strong>真正将 LLM 从 1 张 GPU 扩展到数百乃至数千张 GPU 的训练系统工程知识</strong>，长期散落在孤立论文与闭源框架中。本手册由 Hugging Face Nanotron 团队编写，是其预训练三部曲的第二部（承接数据处理长文 <a href="https://huggingface.co/spaces/HuggingFaceFW/blogpost-fineweb-v1">FineWeb 博客</a>，后续第三部将聚焦数据配比与架构选择；网页交互模板致谢 <a href="https://distill.pub/">distill.pub</a>）。</p>
+<div class="plotly-embed"><iframe src="../assets/data/benchmarks/banner.html" title="Ultra-Scale Playbook GPU 集群训练概览" data-height="380" style="height:380px;" loading="lazy"></iframe></div>
+<blockquote>
+<p><strong>图表解读</strong>：横跨最多 <strong>512 张 GPU</strong> 的 <strong>4,000+ 次</strong>扩展实验（总计 4,100+ 正式分布式实验，含测试轮次超 16,000 次）。散点<strong>大小</strong>表示吞吐量（Throughput），散点<strong>颜色</strong>表示 GPU 利用率（MFU），两者均按各自模型规模做了归一化。</p>
+</blockquote>
+<ul>
+<li><strong>适用场景</strong>：既覆盖大规模<strong>从零预训练（Pre-training）</strong>，也完全适用于<strong>大模型领域微调（Fine-tuning）</strong>——两者共享同一套分布式显存切分与通信隐藏原语。</li>
+<li><strong>前置基础</strong>：熟悉基本 Transformer 结构与 PyTorch 单卡训练循环即可（零分布式基础友好；如需补基础可看 <a href="https://www.deeplearning.ai">DeepLearning.ai</a> 或 <a href="https://pytorch.org/tutorials/beginner/basics/intro.html">PyTorch 官方教程</a>）。</li>
+<li><strong>阅读建议</strong>：全书完整精读约需 <strong>2–4 天</strong>，建议使用桌面端浏览器以便操作交互图表与公式对照；问题反馈可至 <a href="https://huggingface.co/spaces/nanotron/ultrascale-playbook/discussions?status=open&amp;type=discussion">Hugging Face Community 讨论区</a>。</li>
+</ul>
+<hr>
+<h2 id="02-分布式训练的三角权衡显存算力与通信"><span class="step-badge">02</span> 分布式训练的三角权衡：显存、算力与通信</h2>
+<p>全书涵盖的全部技术（梯度累积、激活重计算、ZeRO、DP、TP、SP、CP、PP、EP、算子融合、FP8），本质上都是在以下三维约束构成的帕累托前沿上做置换：</p>
+<div class="compare-grid">
+<div class="compare-card"><h4>1. 显存占用（硬约束）</h4>
+    <p>单个训练步必须在单卡显存内同时容纳<strong>模型参数、梯度、优化器状态、前向激活值</strong>及框架临时缓冲区。显存不足是分布式切分的第一驱动力。</p></div>
+<div class="compare-card"><h4>2. 计算效率（目标函数）</h4>
+    <p>目标是将 GPU Tensor Core 推向满载。若算子受限于 HBM 带宽（Memory-bound）或被流水线气泡、长尾同步阻塞，集群有效算力会急剧下跌。</p></div>
+<div class="compare-card"><h4>3. 通信开销（扩展瓶颈）</h4>
+    <p>节点内（NVLink，数百 GB/s）与节点间（InfiniBand/RoCE，低一个量级）存在显著带宽断层。不能与计算<strong>重叠（Overlap）</strong>的通信会直接转化为 GPU 空转。</p></div>
+</div>
+<div class="intuition-box"><p class="box-label">核心原理 · 资源互换（Trade-off）思维</p>
+<p>大规模训练没有“零代价午餐”，几乎所有优化手段都是用<strong>充裕资源换稀缺资源</strong>：</p>
+<ul>
+<li><strong>激活重计算（Recomputation）</strong>：用约 $+33\%$ 额外前向计算，换取激活显存从线性/平方级大幅下降。</li>
+<li><strong>ZeRO-3 / FSDP</strong>：用额外 $1\Psi$ 的前向/反向 AllGather 通信，换取参数、梯度、优化器状态按 $N_d$ 线性切分。</li>
+<li><strong>张量并行（TP）</strong>：用每层两次同步 AllReduce/AllGather 通信，换取单层权重与激活显存按 $t$ 切分及单步延迟下降。</li>
+</ul>
+</div>
+<p class="takeaway"><strong>工程法则：</strong>遇到 OOM 先定位是<strong>静态显存</strong>（参数+梯度+优化器）还是<strong>动态激活显存</strong>超标；优先把高频大通信（TP/SP）锁在单节点 NVLink 内，把低频或可重叠通信（DP/ZeRO、PP 点对点）放到跨节点网络上。</p>
+<hr>
+<h2 id="03-显存拆解数学模型与实时交互实验室"><span class="step-badge">03</span> 显存拆解数学模型与实时交互实验室</h2>
+<p>在深入各章之前，先建立一张<strong>单卡显存总账</strong>。下方交互计算器忠实移植并汉化了原版 <code>src/memory.js</code>（并补齐了原版留作读者练习的流水线并行 $p$ 维度），你可以实时调节模型规模、微批次、序列长度与并行策略，观察单卡是否突破 H100 80 GB 红线：</p>
+<div class="interactive-widget" data-widget="hf-memory-predictor"></div>
+<div class="formula-card"><p class="box-label">公式推导 · 单卡显存的四项拆解（对应上方计算器底层方程）</p>
+<p>设 Transformer 参数为：注意力头数 $a$、隐藏维度 $h$、前馈维度 $h_{\text{ff}}$、层数 $L$、词表大小 $v$、序列长度 $s$、微批次大小 $b$；分布式维度为数据并行 $d$、张量并行 $t$、流水线并行 $p$。</p>
+<ol>
+<li><strong>总参数量与单卡局部参数量 $\Psi_{\text{local}}$</strong>（以 SwiGLU FFN 为例，每层含 $4h^2$ 注意力投影、$3h\cdot h_{\text{ff}}$ 门控前馈、$13h$ 归一化与偏置项）：</li>
+</ol>
+<p>\[N_{\text{total}} = h(v + s) + L(4h^2 + 3h \cdot h_{\text{ff}} + 13h) + 2h\]</p>
+<p>\[\Psi_{\text{local}} = \frac{N_{\text{total}}}{t \cdot p}\]</p>
+<ol start="2">
+<li><strong>静态显存（权重 $M_w$ + 梯度 $M_g$ + 优化器状态 $M_{\text{opt}}$）</strong>：
+在 BF16 混合精度（每元素 $c = 2\text{ B}$）与 AdamW 优化器（FP32 主权重 $4\text{ B}$ + 一阶矩 $4\text{ B}$ + 二阶矩 $4\text{ B}$，共 $k = 12\text{ B/param}$）下，未启用 ZeRO 时每参数静态显存高达 $2 + 2 + 12 = 16\text{ B}$。启用不同阶段 ZeRO 后，$d$ 逐级成为分母：</li>
+</ol>
+<p>\[M_{\text{static}} = \underbrace{\frac{c \cdot \Psi_{\text{local}}}{d^{\mathbb{I}[\text{ZeRO} \ge 3]}}}_{M_w} + \underbrace{\frac{c \cdot \Psi_{\text{local}}}{d^{\mathbb{I}[\text{ZeRO} \ge 2]}}}_{M_g} + \underbrace{\frac{k \cdot \Psi_{\text{local}}}{d^{\mathbb{I}[\text{ZeRO} \ge 1]}}}_{M_{\text{opt}}}\]</p>
+<ol start="3">
+<li><strong>动态激活显存 $M_{\text{act}}$</strong>：
+本地层数为 $L_{\text{local}} = L / p$。无重计算时，单层激活同时包含线性项 $\propto s b h$ 与注意力分数矩阵的<strong>序列平方项</strong> $\propto a s^2 b / t$；开启<strong>选择性重计算（Selective Recomputation）</strong>可直接消去 $a s^2 b / t$ 项，开启<strong>序列并行（SP）</strong>则把原本未切分的 LayerNorm / Dropout 线性项再除以 $t$；<strong>全量重计算（Full）</strong>仅保留每层边界输入 $s b h \cdot c \cdot (L/p)$ 与输出交叉熵缓存。</li>
+</ol>
+</div>
+<p>除了上述理论公式拆解外，Nanotron 团队还提供了面向真实训练任务的在线工具 <a href="https://huggingface.co/spaces/nanotron/predict_memory">Predict Memory Tool</a>，可在正式拉起大规模训练前预估端到端显存水位：</p>
+<figure class="book-figure"><img src="../assets/images/predict_memory_tool.png" alt="在线显存预测工具（Predict Memory Tool）" loading="lazy" /><figcaption>在线显存预测工具（Predict Memory Tool）</figcaption></figure>
+<hr>
+<h2 id="04-理论双代码库与-4100-基准实验体系"><span class="step-badge">04</span> 理论、双代码库与 4,100+ 基准实验体系</h2>
+<p>本书拒绝“只讲概念不落代码”或“只给单一经验配方”，而是建立了一套三层闭环的工程学习体系：</p>
+<div class="compare-grid">
+<div class="compare-card"><h4>理论直觉与数学建模</h4>
+    <p>先拆解显存生命周期、通信原语流量与时间线重叠条件，再推导精确计算式，确保每个并行维度都知其然且知其所以然。</p></div>
+<div class="compare-card"><h4>教学 + 生产双代码库</h4>
+    <ul>
+      <li><a href="https://github.com/huggingface/picotron">picotron</a>：教学向，单个自包含短文件实现核心并行机制。</li>
+      <li><a href="https://github.com/huggingface/nanotron">nanotron</a>：生产向，Hugging Face 实际运行的工业级训练框架。</li>
+      <li>视频补充：<a href="https://www.youtube.com/watch?v=u2VSwDDpaBM&list=PL-_armZiJvAnhcRr6yTJ0__f3Oi-LLi9S">Ferdinand 的分布式训练 YouTube 频道</a>。</li>
+    </ul></div>
+<div class="compare-card"><h4>4,100+ 真实集群基准</h4>
+    <p>不同芯片架构与互联拓扑不存在唯一万能配置。作者在最多 512 GPU 上实测超 4,100 组分布式布局（含测试共 16,000+ 轮），提炼出可迁移的配置搜索方法论。</p></div>
+</div>
+<hr>
+<h2 id="05-5d-并行全景速查表与章节路线图"><span class="step-badge">05</span> 5D 并行全景速查表与章节路线图</h2>
+<p>建议在阅读后续章节时随时对照原版<a href="../assets/images/ultra-cheatsheet.svg">超大规模训练速查表（Ultra-Scale Cheatsheet）</a>，快速核对每种并行策略对显存、通信、计算效率及适用范围的影响：</p>
+<figure class="book-figure"><img src="../assets/images/ultra-cheatsheet.svg" alt="超大规模训练全景速查表（Ultra-Scale Cheatsheet）" loading="lazy" /><figcaption>超大规模训练全景速查表（Ultra-Scale Cheatsheet）</figcaption></figure>
+<p>点击下方交互地图或章节速查表，按顺序推进全书学习：</p>
+<div class="interactive-widget" data-widget="hf-roadmap"></div>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>章节</th>
+<th>主题</th>
+<th>核心攻克问题与关键技术</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Part 1</strong></td>
+<td><a href="single-gpu/">单卡训练基础</a></td>
+<td>四大显存组成、BF16 混合精度、选择性激活重计算、梯度累积</td>
+</tr>
+<tr>
+<td><strong>Part 2</strong></td>
+<td><a href="data-parallelism/">数据并行与 ZeRO</a></td>
+<td>反向通信重叠、桶化 AllReduce、ZeRO-1/2/3 分片与通信量推导</td>
+</tr>
+<tr>
+<td><strong>Part 3</strong></td>
+<td><a href="tensor-parallelism/">张量与序列并行（TP &amp; SP）</a></td>
+<td>Megatron 列/行切分、LayerNorm/Dropout 序列并行、NVLink 边界</td>
+</tr>
+<tr>
+<td><strong>Part 4</strong></td>
+<td><a href="context-parallelism/">上下文并行（CP）</a></td>
+<td>长序列激活爆炸、Ring Attention 通信隐藏、Zig-Zag 因果掩码均衡</td>
+</tr>
+<tr>
+<td><strong>Part 5</strong></td>
+<td><a href="pipeline-parallelism/">流水线并行（PP）</a></td>
+<td>跨节点层切分、AFAB / 1F1B / 交错 1F1B、ZeroBubble 与 DualPipe</td>
+</tr>
+<tr>
+<td><strong>Part 6</strong></td>
+<td><a href="5d-parallelism/">专家并行与 5D 全景</a></td>
+<td>MoE All-to-All 路由、五维并行显存/通信全景对照与组合策略</td>
+</tr>
+<tr>
+<td><strong>Part 7</strong></td>
+<td><a href="best-config/">寻找最优训练配置</a></td>
+<td>三步并行选型法、1B/8B/70B 跨节点实测规律与交互配置探索</td>
+</tr>
+<tr>
+<td><strong>Part 8</strong></td>
+<td><a href="gpu-deep-dive/">深入 GPU 底层与 FP8</a></td>
+<td>SM/Warp/内存合并、算子融合、FlashAttention 1–3 与 FP8 混合精度</td>
+</tr>
+<tr>
+<td><strong>Part 9</strong></td>
+<td><a href="appendix/">总结、参考与附录 A0–A3</a></td>
+<td>NCCL 集合通信原语、Nsight 性能剖析、典型模型规模与重叠数学推导</td>
+</tr>
+</tbody>
+</table></div>
+</article>
+      
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <div></div>
+        <a class="pager-card next" href="./single-gpu/"><span class="pager-dir">下一章 (Part 1) →</span><span class="pager-title">单卡训练基础</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#01-4100-集群实测全景与本书定位">01 4,100+ 集群实测全景与本书定位</a></li><li class="toc-h2"><a href="#02-分布式训练的三角权衡显存算力与通信">02 分布式训练的三角权衡：显存、算力与通信</a></li><li class="toc-h2"><a href="#03-显存拆解数学模型与实时交互实验室">03 显存拆解数学模型与实时交互实验室</a></li><li class="toc-h2"><a href="#04-理论双代码库与-4100-基准实验体系">04 理论、双代码库与 4,100+ 基准实验体系</a></li><li class="toc-h2"><a href="#05-5d-并行全景速查表与章节路线图">05 5D 并行全景速查表与章节路线图</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../assets/app.js"></script>
+  <script src="../assets/widgets.js"></script>
+</body>
+</html>

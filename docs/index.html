@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>超大规模训练手册（The Ultra-Scale Playbook） · 完整译文版 · Ultra-Scale Playbook</title>
+  <meta name="description" content="在 GPU 集群上训练大语言模型的系统指南" />
+  <link rel="stylesheet" href="./assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="./index.html">Ultra-Scale Playbook<span>完整译文版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./guide/" class="">交互精学版</a>
+        <a href="./index.html" class="active">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://huggingface.co/spaces/nanotron/ultrascale-playbook" target="_blank" rel="noopener">原文 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/ultrascale-playbook-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">概览与单卡</div>
+<a class="nav-link active" href="./index.html"><span class="nav-part">P0</span><span>导言与总览</span></a>
+<a class="nav-link" href="./single-gpu/"><span class="nav-part">P1</span><span>单卡训练基础</span></a>
+<div class="sidebar-group-title">5D 并行技术</div>
+<a class="nav-link" href="./data-parallelism/"><span class="nav-part">P2</span><span>数据并行与 ZeRO</span></a>
+<a class="nav-link" href="./tensor-parallelism/"><span class="nav-part">P3</span><span>张量与序列并行</span></a>
+<a class="nav-link" href="./context-parallelism/"><span class="nav-part">P4</span><span>上下文并行</span></a>
+<a class="nav-link" href="./pipeline-parallelism/"><span class="nav-part">P5</span><span>流水线并行</span></a>
+<div class="sidebar-group-title">全局与选型</div>
+<a class="nav-link" href="./5d-parallelism/"><span class="nav-part">P6</span><span>专家并行与 5D 全景</span></a>
+<a class="nav-link" href="./best-config/"><span class="nav-part">P7</span><span>寻找最优训练配置</span></a>
+<div class="sidebar-group-title">底层与附录</div>
+<a class="nav-link" href="./gpu-deep-dive/"><span class="nav-part">P8</span><span>深入 GPU 底层与 FP8</span></a>
+<a class="nav-link" href="./appendix/"><span class="nav-part">P9</span><span>总结、参考与附录 A0–A3</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 0 · 完整译文版</div>
+        <h1 class="chapter-title">超大规模训练手册（The Ultra-Scale Playbook）</h1>
+        <p class="chapter-subtitle">在 GPU 集群上训练大语言模型的系统指南</p>
+        <div class="chapter-meta">
+          <span>原著：Hugging Face Nanotron 团队（Nouamane Tazi 等, 2025）</span>
+          <span>·</span>
+          <a href="./guide/">切换至交互精学版 →</a>
+          <span>·</span>
+          <a href="https://huggingface.co/spaces/nanotron/ultrascale-playbook" target="_blank" rel="noopener">Hugging Face 原版 ↗</a>
+        </div>
+      </header>
+      <article class="prose"><div class="plotly-embed"><iframe src="./assets/data/benchmarks/banner.html" title="Ultra-Scale Playbook GPU 集群训练概览" data-height="380" style="height:380px;" loading="lazy"></iframe></div>
+<blockquote>
+<p>我们在最多 512 张 GPU 的集群上运行了超过 4,000 次扩展性实验，测量了训练吞吐量（图中散点大小）与 GPU 利用率（图中散点颜色）。注意：在该可视化图表中，这两项指标均已按各模型规模进行了归一化处理。</p>
+</blockquote>
+<p>成千上万张 GPU 完美协同、高速运转——这正是训练当今最强大 AI 模型所需的算力交响乐。直到不久前，这种能力还几乎只掌握在少数顶级研究实验室手中。开源社区极大地改变了这一格局，但还不够彻底：是的，你可以下载最新的 <a href="https://huggingface.co/meta-llama">Llama</a> 或 <a href="https://huggingface.co/deepseek-ai">DeepSeek</a> 模型，也可以阅读它们的<a href="https://ai.meta.com/research/publications/the-llama-3-herd-of-models/">技术报告</a>和<a href="https://github.com/deepseek-ai/DeepSeek-R1/blob/main/DeepSeek_R1.pdf">实验报告</a>；然而其中最具挑战性的核心部分——训练代码、以及协调大规模 GPU 集群去训练这些庞大系统所需的系统知识与工程技术——依然笼罩在重重复杂性之中，散落在彼此割裂的论文和往往不公开的私有代码库里。</p>
+<blockquote>
+<p><strong>建议阅读时间</strong>：2–4 天。<br>
+为获得最佳阅读与交互图表体验，建议不要在手机端阅读。</p>
+</blockquote>
+<p>这本开源手册正是为了改变这一现状而写。我们将从最基础的单卡训练出发，循序渐进地带你掌握将大语言模型（LLM）训练从 1 张 GPU 扩展到数十、数百乃至数千张 GPU 所需的全部核心知识，并结合实用的代码示例与可复现的集群基准测试来印证理论。</p>
+<p>随着模型训练所用集群规模的不断增长，为了确保 GPU 始终保持高利用率，社区陆续发明了数据并行（Data Parallelism）、张量并行（Tensor Parallelism）、流水线并行（Pipeline Parallelism）、上下文并行（Context Parallelism），以及 ZeRO 和算子融合（Kernel Fusion）等一系列技术。这些技术显著缩短了训练时间，也让昂贵的硬件资源发挥出最大价值。更重要的是，大规模 AI 训练的挑战并不止步于从零预训练（Pre-training）——越来越多团队发现，在专业领域数据上微调（Fine-tuning）大模型往往能取得最佳效果，而这一过程同样离不开相同的分布式训练技术。在本书中，我们将沿着一条连贯的主线，由简入繁、层层递进地剖析每一种技术，帮助你真正理解每种方法诞生的动机与演进脉络。</p>
+<p>如果你在阅读过程中有任何疑问或建议，欢迎前往原版 <a href="https://huggingface.co/spaces/nanotron/ultrascale-playbook/discussions?status=open&amp;type=discussion">Community 讨论区</a>发起讨论！</p>
+<p>本书假设你对现代 LLM 架构已有基础了解，并大致熟悉深度学习模型的训练流程，但可以完全没有分布式训练经验。如果需要回顾模型训练基础，可以参考 <a href="https://www.deeplearning.ai">DeepLearning.ai</a> 的优质课程或 <a href="https://pytorch.org/tutorials/beginner/basics/intro.html">PyTorch 官方入门教程</a>。本书也可以看作我们预训练三部曲的第二部，承接此前关于预训练数据处理的博客——即广为人知的<a href="https://huggingface.co/spaces/HuggingFaceFW/blogpost-fineweb-v1">《FineWeb 博客》</a>。读完这两篇长文后，你几乎就掌握了当今构建高性能 LLM 所需的全部核心知识，距离完整配方只差最后关于数据配比与架构选择的“点睛之笔”（敬请期待第三部……）。</p>
+<p>我们由衷感谢整个 <a href="https://distill.pub/">distill.pub</a> 团队，本手册原版的交互式网页模板正是基于他们的工作构建的。</p>
+<hr>
+<h2 id="本书的三大基石">本书的三大基石</h2>
+<p>本书围绕以下<strong>三大总体基石</strong>展开：</p>
+<h3 id="1-清晰简明的理论与概念入门">1. 清晰简明的理论与概念入门</h3>
+<p>在深入代码实现与基准实验之前，我们希望先从宏观层面理解每种方法的工作原理、核心优势与适用边界。你将学到：语言模型的哪些部分在吞噬你的显存、以及显存峰值在训练的哪个阶段出现；你还将学到如何通过模型并行化突破显存瓶颈，以及如何通过扩展 GPU 规模提升训练吞吐。读完本书后，你将彻底理解下面这个用于计算 Transformer 模型显存拆解的交互组件背后的原理：</p>
+<blockquote>
+<p>注：原版博客中的显存拆解组件暂未包含流水线并行（Pipeline Parallelism），作者将其留作了读者练习。在本中文版的汉化交互计算器中，我们完整保留了原版 <code>memory.js</code> 的核心公式（含注意力头数 $a$、混合精度、微批次大小 $b$、序列并行、隐藏维度 $h$、重计算模式 <code>None / Selective / Full</code>、前馈维度 $h_{\text{ff}}$、ZeRO 阶段 <code>0 / 1 / 2 / 3</code>、层数 $L$、前馈激活函数 <code>ReLU / GELU / SwiGLU</code>、序列长度 $s$、词表大小 $v$、张量并行 $t$、优化器参数系数 $k$、数据并行 $d$ 与 Llama 3 各档模型预设），并额外补齐了流水线并行 $p$ 选项，方便直接实操验证。</p>
+</blockquote>
+<div class="interactive-widget" data-widget="hf-memory-predictor"></div>
+<p>（如果现在对这个组件里的各项参数和曲线还毫无头绪，完全不用担心——这正是我们编写本书的原因。）</p>
+<p>上述组件给出的是理论显存拆解；除此之外，我们还制作了<a href="https://huggingface.co/spaces/nanotron/predict_memory">在线显存预测工具（Predict Memory Tool）</a>，可用于在实际训练启动前预测真实训练过程中的显存占用：</p>
+<figure class="book-figure"><img src="./assets/images/predict_memory_tool.png" alt="在线显存预测工具（Predict Memory Tool）" loading="lazy" /><figcaption>在线显存预测工具（Predict Memory Tool）</figcaption></figure>
+<h3 id="2-清晰可读的代码实现">2. 清晰可读的代码实现</h3>
+<p>理论是一回事，但真正动手写代码时，我们总会遇到各种边界情况和关键工程细节。因此，我们在书中会尽可能附上对应的实现代码链接。根据不同场景，我们会引用两套代码参考：</p>
+<ul>
+<li><strong><a href="https://github.com/huggingface/picotron">picotron</a></strong>：专为教学打造的代码库，通常将核心分布式概念浓缩在单个、自包含的简短文件中，极易逐行精读。</li>
+<li><strong><a href="https://github.com/huggingface/nanotron">nanotron</a></strong>：面向生产环境的训练框架，也是 Hugging Face 内部实际使用的生产级代码库，可用于对照工业级实现细节。</li>
+</ul>
+<p>如果你更喜欢通过视频而非阅读长文或 <code>picotron</code> 源码来学习分布式训练，也可以观看 <a href="https://www.youtube.com/watch?v=u2VSwDDpaBM&amp;list=PL-_armZiJvAnhcRr6yTJ0__f3Oi-LLi9S">Ferdinand 的 YouTube 频道</a>。</p>
+<h3 id="3-真实的训练效率基准测试">3. 真实的训练效率基准测试</h3>
+<p>最后，究竟该如何<em>真正</em>扩展你的 LLM 训练，很大程度上取决于你的底层基础设施（例如芯片型号、互联拓扑与带宽等），因此不存在放之四海而皆准的单一“万能配方”。但我们能提供一套系统化的方法，教你如何对多种配置方案进行基准测试（Benchmark）——而这正是我们在自家集群上实际完成的工作！我们在最多 512 张 GPU 上运行了超过 <strong>4,100 次分布式训练实验</strong>（如果算上测试轮次，则超过 16,000 次），全面扫描了各种分布式并行布局与不同参数规模的模型表现。</p>
+<p>如你所见，本书涵盖的内容非常扎实且广阔。在正式扎进分布式训练的“战壕”之前，让我们先从高空俯瞰全书将反复面对的核心挑战。</p>
+<hr>
+<h2 id="高层概览high-level-overview">高层概览（High level overview）</h2>
+<p>本书涵盖的所有技术，本质上都在攻克以下三个核心挑战中的一个或多个——你会发现我们在全书各个章节都在不断与它们打交道：</p>
+<ol>
+<li><strong>显存占用（Memory Usage）</strong>：这是一道硬性约束——只要单个训练步（Training Step）装不进显存，训练就根本无法继续。</li>
+<li><strong>计算效率（Compute Efficiency）</strong>：我们希望硬件把绝大多数时间都花在有效计算上，因此必须尽量压缩数据搬运时间以及等待其他 GPU 完成任务的空转时间。</li>
+<li><strong>通信开销（Communication Overhead）</strong>：通信会直接导致 GPU 闲置等待，因此必须将其降到最低。为此，我们会设法充分利用节点内（Intra-node，高带宽）与节点间（Inter-node，较低带宽）互联的层次特性，并尽可能将通信过程与计算过程重叠（Overlap）。</li>
+</ol>
+<p>在很多场景下，我们会看到这三者（计算、通信、显存）之间可以相互置换与权衡——例如通过激活重计算（用额外计算换取显存）或张量并行（用通信换取显存与单步延迟）。在三者之间找到最佳平衡点，正是大规模分布式训练的核心所在。</p>
+<p>由于本书篇幅庞大、内容密集，我们专门制作了一张<a href="./assets/images/ultra-cheatsheet.svg">全景速查表（Ultra-Scale Cheatsheet）</a>，帮助你把握全书脉络、随时回顾核心结论。在这片波涛汹涌的超大规模训练海域中航行时，请务必把它常伴身侧！</p>
+<figure class="book-figure"><img src="./assets/images/ultra-cheatsheet.svg" alt="超大规模训练全景速查表（Ultra-Scale Cheatsheet）" loading="lazy" /><figcaption>超大规模训练全景速查表（Ultra-Scale Cheatsheet）</figcaption></figure>
+<hr>
+<h2 id="全书章节导航与学习路线">全书章节导航与学习路线</h2>
+<p>你可以借助下方的交互知识地图快速了解全书 5D 并行与 GPU 底层体系的演进顺序，或点击任意章节直接进入阅读：</p>
+<div class="interactive-widget" data-widget="hf-roadmap"></div>
+<ul>
+<li><strong>Part 1</strong>：<a href="single-gpu/">第一步：在单张 GPU 上训练（显存组成、激活重计算与梯度累积）</a></li>
+<li><strong>Part 2</strong>：<a href="data-parallelism/">数据并行与 ZeRO 优化（通信重叠、桶化归约与 ZeRO-1/2/3）</a></li>
+<li><strong>Part 3</strong>：<a href="tensor-parallelism/">张量并行与序列并行（Megatron 列/行切分与 SP）</a></li>
+<li><strong>Part 4</strong>：<a href="context-parallelism/">上下文并行与 Ring Attention（长序列切分与 Zig-Zag 均衡）</a></li>
+<li><strong>Part 5</strong>：<a href="pipeline-parallelism/">流水线并行（AFAB、1F1B、交错调度与 ZeroBubble / DualPipe）</a></li>
+<li><strong>Part 6</strong>：<a href="5d-parallelism/">专家并行与 5D 并行全景总结（MoE 路由与五维并行速查）</a></li>
+<li><strong>Part 7</strong>：<a href="best-config/">寻找最优训练配置（三步法与数千次集群实测交互探索）</a></li>
+<li><strong>Part 8</strong>：<a href="gpu-deep-dive/">深入 GPU：算子融合、线程模型与混合精度（FlashAttention 1–3 与 FP8）</a></li>
+<li><strong>Part 9</strong>：<a href="appendix/">总结、参考文献与附录 A0–A3（集合通信、性能剖析与重叠数学推导）</a></li>
+</ul>
+</article>
+      
+      
+      <nav class="chapter-pager" aria-label="章节导航">
+        <div></div>
+        <a class="pager-card next" href="./single-gpu/"><span class="pager-dir">下一章 (Part 1) →</span><span class="pager-title">单卡训练基础</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#本书的三大基石">本书的三大基石</a></li><li class="toc-h3"><a href="#1-清晰简明的理论与概念入门">1. 清晰简明的理论与概念入门</a></li><li class="toc-h3"><a href="#2-清晰可读的代码实现">2. 清晰可读的代码实现</a></li><li class="toc-h3"><a href="#3-真实的训练效率基准测试">3. 真实的训练效率基准测试</a></li><li class="toc-h2"><a href="#高层概览high-level-overview">高层概览（High level overview）</a></li><li class="toc-h2"><a href="#全书章节导航与学习路线">全书章节导航与学习路线</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="./assets/app.js"></script>
+  <script src="./assets/widgets.js"></script>
+</body>
+</html>

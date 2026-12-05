@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>张量并行与序列并行（TP &amp; SP） · 交互精学版 · Ultra-Scale Playbook</title>
+  <meta name="description" content="Megatron 列/行切分、LayerNorm/Dropout 序列分片" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Ultra-Scale Playbook<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../tensor-parallelism/" class="">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://huggingface.co/spaces/nanotron/ultrascale-playbook" target="_blank" rel="noopener">原文 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/ultrascale-playbook-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">概览与单卡</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">P0</span><span>导言与总览</span></a>
+<a class="nav-link" href="../single-gpu/"><span class="nav-part">P1</span><span>单卡训练基础</span></a>
+<div class="sidebar-group-title">5D 并行技术</div>
+<a class="nav-link" href="../data-parallelism/"><span class="nav-part">P2</span><span>数据并行与 ZeRO</span></a>
+<a class="nav-link active" href="../tensor-parallelism/"><span class="nav-part">P3</span><span>张量与序列并行</span></a>
+<a class="nav-link" href="../context-parallelism/"><span class="nav-part">P4</span><span>上下文并行</span></a>
+<a class="nav-link" href="../pipeline-parallelism/"><span class="nav-part">P5</span><span>流水线并行</span></a>
+<div class="sidebar-group-title">全局与选型</div>
+<a class="nav-link" href="../5d-parallelism/"><span class="nav-part">P6</span><span>专家并行与 5D 全景</span></a>
+<a class="nav-link" href="../best-config/"><span class="nav-part">P7</span><span>寻找最优训练配置</span></a>
+<div class="sidebar-group-title">底层与附录</div>
+<a class="nav-link" href="../gpu-deep-dive/"><span class="nav-part">P8</span><span>深入 GPU 底层与 FP8</span></a>
+<a class="nav-link" href="../appendix/"><span class="nav-part">P9</span><span>总结、参考与附录 A0–A3</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 3 · 交互精学版</div>
+        <h1 class="chapter-title">张量并行与序列并行（TP &amp; SP）</h1>
+        <p class="chapter-subtitle">Megatron 列/行切分、LayerNorm/Dropout 序列分片</p>
+        <div class="chapter-meta">
+          <span>原著：Hugging Face Nanotron 团队（Nouamane Tazi 等, 2025）</span>
+          <span>·</span>
+          <a href="../../tensor-parallelism/">切换至完整译文版 →</a>
+          <span>·</span>
+          <a href="https://huggingface.co/spaces/nanotron/ultrascale-playbook" target="_blank" rel="noopener">Hugging Face 原版 ↗</a>
+        </div>
+      </header>
+      <article class="prose"><div class="guide-hero-grid">
+<div class="guide-card accent-blue"><div class="guide-card-title">01 · 列行切分（Megatron TP）</div>
+    <p>沿隐藏维将 MLP 与 MHA 拆为「先列并行、后行并行」，消除层间通信，每子层仅需 1 次前向 AllReduce。</p></div>
+<div class="guide-card accent-green"><div class="guide-card-title">02 · 序列并行（SP）</div>
+    <p>将 LayerNorm / Dropout 沿序列维 $s$ 切分，消除残余 $(b, s, h)$ 全量激活拷贝，峰值激活显存严格降至 $1/\text{TP}$。</p></div>
+<div class="guide-card accent-amber"><div class="guide-card-title">03 · 零额外通信字节</div>
+    <p>将 AllReduce 拆为 ReduceScatter + AllGather：每层通信次数翻倍（2→4），但单卡总通信字节数严格相等。</p></div>
+<div class="guide-card accent-red"><div class="guide-card-title">04 · 节点内硬边界（$\text{TP}\le 8$）</div>
+    <p>TP 集合通信位于前向关键路径、难以完全重叠；跨出 NVLink 节点进入 EFA/IB 后单卡吞吐断崖下跌。</p></div>
+</div>
+<h2 id="01-矩阵分块代数列并行与行并行的前反向推导"><span class="step-badge">01</span> 矩阵分块代数：列并行与行并行的前反向推导</h2>
+<div class="intuition-box"><p class="box-label">核心原理 · 为什么需要张量并行（TP）？</p>
+ZeRO-1/2/3 解决了静态显存（权重、梯度、优化器状态）的跨卡分片，但每张 GPU 仍独立保存完整的动态<strong>激活值（activations）</strong>，且 ZeRO-3 计算前必须 AllGather 恢复完整权重。<strong>张量并行（TP）</strong>直接利用矩阵乘法分块线性性，在<strong>不预先聚合完整权重</strong>的前提下同时切分参数、梯度、优化器状态与中间激活。</div>
+<p>对于神经网络线性层 $Y = X W$（其中 $X \in \mathbb{R}^{(b\cdot s) \times h_{\text{in}}}$，$W \in \mathbb{R}^{h_{\text{in}} \times h_{\text{out}}}$，张量并行度为 $N$），矩阵乘法的两种基本分块恒等式对应两种基本并行算子：</p>
+<p>\[
+\begin{aligned}
+&\text{1. 列分块（Column-Linear）：} \quad A\cdot B = A \cdot \begin{bmatrix} B_1 & B_2 & \cdots & B_N \end{bmatrix} = \begin{bmatrix} AB_1 & AB_2 & \cdots & AB_N \end{bmatrix} \\
+&\text{2. 行分块（Row-Linear）：} \quad A\cdot B = \begin{bmatrix} A_1 & A_2 & \cdots & A_N \end{bmatrix} \begin{bmatrix} B_1 \\ B_2 \\ \vdots \\ B_N \end{bmatrix} = \sum_{i=1}^N A_i B_i
+\end{aligned}
+\]</p>
+<figure class="book-figure"><img src="../../assets/images/tp_diagram.svg" alt="神经网络线性层矩阵乘法 X × W 示意图" loading="lazy" /><figcaption>神经网络线性层矩阵乘法 X × W 示意图</figcaption></figure>
+<div class="formula-card"><p class="box-label">公式推导 · Column-Linear 与 Row-Linear 的前向与反向通信推导</p>
+<p>设目标损失为 $\mathcal{L}$，令第 $i \in \{1,\dots,N\}$ 张 GPU 持有局部权重分片 $W_i$。</p>
+<p><strong>情况 A：列并行（Column-Linear）</strong></p>
+<ol>
+<li><strong>权重切分</strong>：按输出列维度切分 $W = [W_1 \mid W_2 \mid \dots \mid W_N]$，每卡持有 $W_i \in \mathbb{R}^{h_{\text{in}} \times (h_{\text{out}}/N)}$。</li>
+<li><strong>前向传播</strong>：每卡拥有完整输入 $X$（独立使用时需 <strong>Broadcast</strong> 同步；层内级联时已默认同步），本地计算：
+\[
+   Y_i = X W_i \in \mathbb{R}^{(b\cdot s) \times (h_{\text{out}}/N)}
+   \]
+若需输出完整张量 $Y = [Y_1 \mid \dots \mid Y_N]$，则执行一次 <strong>AllGather</strong>；若后接 Row-Linear，则可<strong>跳过 AllGather</strong>。</li>
+<li><strong>反向传播</strong>：设上游回传的局部输出梯度为 $\frac{\partial \mathcal{L}}{\partial Y_i}$，由链式法则：
+\[
+   \frac{\partial \mathcal{L}}{\partial W_i} = X^\top \frac{\partial \mathcal{L}}{\partial Y_i} \quad \text{（完全本地计算，零通信）}
+   \]
+\[
+   \frac{\partial \mathcal{L}}{\partial X} = \frac{\partial \mathcal{L}}{\partial Y} W^\top = \sum_{i=1}^N \underbrace{\frac{\partial \mathcal{L}}{\partial Y_i} W_i^\top}_{\text{第 } i \text{ 张 GPU 的局部贡献}} \quad \Longrightarrow \text{必须执行一次 } \mathbf{AllReduce}\text{！}
+   \]</li>
+</ol>
+<p><strong>情况 B：行并行（Row-Linear）</strong></p>
+<ol>
+<li><strong>输入与权重切分</strong>：输入按列切分 $X = [X_1 \mid \dots \mid X_N]$（独立使用时需 <strong>Scatter</strong>，即第四种分布式通信原语；接在 Column-Linear 之后则天然满足），权重按行切分 $W = [W_1^\top \mid \dots \mid W_N^\top]^\top$，每卡持有 $W_i \in \mathbb{R}^{(h_{\text{in}}/N) \times h_{\text{out}}}$。</li>
+<li><strong>前向传播</strong>：各卡先算局部乘积 $Y^{(i)} = X_i W_i \in \mathbb{R}^{(b\cdot s) \times h_{\text{out}}}$，再跨卡求和：
+\[
+   Y = \sum_{i=1}^N X_i W_i \quad \Longrightarrow \text{必须执行一次 } \mathbf{AllReduce}\text{！}
+   \]</li>
+<li><strong>反向传播</strong>：上游所有 GPU 拿到完整的输出梯度 $\frac{\partial \mathcal{L}}{\partial Y}$，由链式法则：
+\[
+   \frac{\partial \mathcal{L}}{\partial W_i} = X_i^\top \frac{\partial \mathcal{L}}{\partial Y}, \qquad \frac{\partial \mathcal{L}}{\partial X_i} = \frac{\partial \mathcal{L}}{\partial Y} W_i^\top \quad \text{（均完全本地计算，零通信！）}
+   \]</li>
+</ol>
+</div>
+<div class="compare-grid">
+<div class="compare-card"><h4>列并行（Column-Linear）</h4>
+    <ul>
+      <li><strong>权重切分</strong>：沿 <code>out_features</code> 列切分（$h_{\text{in}} \times \frac{h_{\text{out}}}{N}$）</li>
+      <li><strong>独立输入要求</strong>：完整 $X$（Broadcast）</li>
+      <li><strong>独立输出通信</strong>：AllGather（级联 Row-Linear 时省略）</li>
+      <li><strong>反向通信</strong>：对 $\nabla_X \mathcal{L}$ 执行 <strong>AllReduce</strong></li>
+    </ul></div>
+<div class="compare-card"><h4>行并行（Row-Linear）</h4>
+    <ul>
+      <li><strong>权重切分</strong>：沿 <code>in_features</code> 行切分（$\frac{h_{\text{in}}}{N} \times h_{\text{out}}$）</li>
+      <li><strong>独立输入要求</strong>：列切分 $X_i$（Scatter）</li>
+      <li><strong>前向输出通信</strong>：对局部和 $X_i W_i$ 执行 <strong>AllReduce</strong></li>
+      <li><strong>反向通信</strong>：$\nabla_{X_i}\mathcal{L}$ 局部独立，<strong>零通信（no-op）</strong></li>
+    </ul></div>
+</div>
+<figure class="book-figure"><img src="../../assets/images/tp_diagram2.png" alt="列并行（Column-Linear）张量切分与通信示意图" loading="lazy" /><figcaption>列并行（Column-Linear）张量切分与通信示意图</figcaption></figure>
+<figure class="book-figure"><img src="../../assets/images/tp_diagram3.png" alt="行并行（Row-Linear）张量切分与通信示意图" loading="lazy" /><figcaption>行并行（Row-Linear）张量切分与通信示意图</figcaption></figure>
+<details class="problem-details"><summary>👉 Picotron 原版列并行（ColumnParallelLinear）与行并行（RowParallelLinear）源码实现</summary><div class="details-body"><p>源码出处：<a href="https://github.com/huggingface/picotron/blob/1004ae37b87887cde597c9060fb067faa060bafe/picotron/tensor_parallel/tensor_parallel.py#L54-L189">huggingface/picotron — <code>tensor_parallel.py</code> (L54–L189)</a></p>
+<pre><code class="hljs language-python"><span class="hljs-keyword">class</span> <span class="hljs-title class_">ColumnParallelLinear</span>(torch.nn.Module):
+    <span class="hljs-string">&quot;&quot;&quot;Column Parallel Linear layer: Y = XW + b, W = [W_1, ..., W_p]&quot;&quot;&quot;</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">
+        self,
+        in_features: <span class="hljs-built_in">int</span>,
+        out_features: <span class="hljs-built_in">int</span>,
+        bias: <span class="hljs-built_in">bool</span> = <span class="hljs-literal">False</span>,
+        gather_output: <span class="hljs-built_in">bool</span> = <span class="hljs-literal">False</span>,
+        async_all_reduce: <span class="hljs-built_in">bool</span> = <span class="hljs-literal">False</span>,
+    </span>) -&gt; <span class="hljs-literal">None</span>:
+        <span class="hljs-built_in">super</span>(ColumnParallelLinear, <span class="hljs-variable language_">self</span>).__init__()
+        <span class="hljs-variable language_">self</span>.tp_world_size = pgm.process_group_manager.tp_world_size
+        <span class="hljs-variable language_">self</span>.tp_rank = pgm.process_group_manager.tp_rank
+        <span class="hljs-variable language_">self</span>.in_features = in_features
+        <span class="hljs-variable language_">self</span>.out_features = out_features
+        <span class="hljs-keyword">assert</span> out_features % <span class="hljs-variable language_">self</span>.tp_world_size == <span class="hljs-number">0</span>
+        <span class="hljs-variable language_">self</span>.output_size_per_partition = out_features // <span class="hljs-variable language_">self</span>.tp_world_size
+        <span class="hljs-variable language_">self</span>.gather_output = gather_output
+        <span class="hljs-variable language_">self</span>.async_all_reduce = async_all_reduce
+        <span class="hljs-comment"># torch.nn.functional.linear 计算 XW^T + b，故权重形状为 (out/tp, in)</span>
+        <span class="hljs-variable language_">self</span>.weight = nn.Parameter(torch.Tensor(<span class="hljs-variable language_">self</span>.output_size_per_partition, <span class="hljs-variable language_">self</span>.in_features))
+        <span class="hljs-keyword">if</span> bias:
+            <span class="hljs-variable language_">self</span>.bias = nn.Parameter(torch.Tensor(<span class="hljs-variable language_">self</span>.output_size_per_partition))
+            <span class="hljs-keyword">with</span> torch.no_grad():
+                <span class="hljs-variable language_">self</span>.bias.zero_()
+        <span class="hljs-keyword">else</span>:
+            <span class="hljs-variable language_">self</span>.register_parameter(<span class="hljs-string">&quot;bias&quot;</span>, <span class="hljs-literal">None</span>)
+        <span class="hljs-variable language_">self</span>.reset_parameters()
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">reset_parameters</span>(<span class="hljs-params">self</span>):
+        master_weight = torch.empty(
+            <span class="hljs-variable language_">self</span>.out_features, <span class="hljs-variable language_">self</span>.in_features,
+            dtype=<span class="hljs-variable language_">self</span>.weight.dtype, device=<span class="hljs-variable language_">self</span>.weight.device, requires_grad=<span class="hljs-literal">False</span>
+        )
+        bound = math.sqrt(<span class="hljs-number">1</span> / master_weight.size(<span class="hljs-number">1</span>))
+        torch.nn.init.uniform_(master_weight, -bound, bound)
+        weight_list = torch.split(master_weight, <span class="hljs-variable language_">self</span>.output_size_per_partition, dim=<span class="hljs-number">0</span>)
+        <span class="hljs-variable language_">self</span>.weight.data = weight_list[<span class="hljs-variable language_">self</span>.tp_rank].contiguous()
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, x: torch.Tensor</span>) -&gt; torch.Tensor:
+        <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.async_all_reduce:
+            output = linear_with_async_all_reduce(x, <span class="hljs-variable language_">self</span>.weight, <span class="hljs-variable language_">self</span>.bias)
+        <span class="hljs-keyword">else</span>:
+            output = linear_with_all_reduce(x, <span class="hljs-variable language_">self</span>.weight, <span class="hljs-variable language_">self</span>.bias)
+        <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.gather_output:
+            output = GatherFromModelParallelRegion.apply(output)
+        <span class="hljs-keyword">return</span> output
+
+
+<span class="hljs-keyword">class</span> <span class="hljs-title class_">RowParallelLinear</span>(nn.Module):
+    <span class="hljs-string">&quot;&quot;&quot;Linear layer with row parallelism: W 按行切分，X 按列切分，前向 AllReduce 求和&quot;&quot;&quot;</span>
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">__init__</span>(<span class="hljs-params">self, in_features: <span class="hljs-built_in">int</span>, out_features: <span class="hljs-built_in">int</span>, bias: <span class="hljs-built_in">bool</span></span>):
+        <span class="hljs-built_in">super</span>(RowParallelLinear, <span class="hljs-variable language_">self</span>).__init__()
+        <span class="hljs-variable language_">self</span>.tp_world_size = pgm.process_group_manager.tp_world_size
+        <span class="hljs-variable language_">self</span>.tp_rank = pgm.process_group_manager.tp_rank
+        <span class="hljs-variable language_">self</span>.in_features = in_features
+        <span class="hljs-variable language_">self</span>.out_features = out_features
+        <span class="hljs-keyword">assert</span> in_features % <span class="hljs-variable language_">self</span>.tp_world_size == <span class="hljs-number">0</span>
+        <span class="hljs-variable language_">self</span>.input_size_per_partition = in_features // <span class="hljs-variable language_">self</span>.tp_world_size
+        <span class="hljs-comment"># 权重形状为 (out, in/tp)</span>
+        <span class="hljs-variable language_">self</span>.weight = nn.Parameter(torch.Tensor(<span class="hljs-variable language_">self</span>.out_features, <span class="hljs-variable language_">self</span>.input_size_per_partition))
+        <span class="hljs-keyword">if</span> bias:
+            <span class="hljs-variable language_">self</span>.bias = nn.Parameter(torch.Tensor(<span class="hljs-variable language_">self</span>.out_features))
+            <span class="hljs-keyword">with</span> torch.no_grad():
+                <span class="hljs-variable language_">self</span>.bias.zero_()
+        <span class="hljs-keyword">else</span>:
+            <span class="hljs-variable language_">self</span>.register_parameter(<span class="hljs-string">&quot;bias&quot;</span>, <span class="hljs-literal">None</span>)
+        <span class="hljs-variable language_">self</span>.reset_parameters()
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">reset_parameters</span>(<span class="hljs-params">self</span>):
+        master_weight = torch.empty(
+            <span class="hljs-variable language_">self</span>.out_features, <span class="hljs-variable language_">self</span>.in_features,
+            dtype=<span class="hljs-variable language_">self</span>.weight.dtype, device=<span class="hljs-variable language_">self</span>.weight.device, requires_grad=<span class="hljs-literal">False</span>
+        )
+        bound = math.sqrt(<span class="hljs-number">1</span> / master_weight.size(<span class="hljs-number">1</span>))
+        torch.nn.init.uniform_(master_weight, -bound, bound)
+        weight_list = torch.split(master_weight, <span class="hljs-variable language_">self</span>.input_size_per_partition, dim=<span class="hljs-number">1</span>)
+        <span class="hljs-variable language_">self</span>.weight.data = weight_list[<span class="hljs-variable language_">self</span>.tp_rank].contiguous()
+
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">forward</span>(<span class="hljs-params">self, x</span>):
+        output_parallel = F.linear(x, <span class="hljs-variable language_">self</span>.weight)
+        output = ReduceFromModelParallelRegion.apply(output_parallel)
+        <span class="hljs-keyword">return</span> output <span class="hljs-keyword">if</span> <span class="hljs-variable language_">self</span>.bias <span class="hljs-keyword">is</span> <span class="hljs-literal">None</span> <span class="hljs-keyword">else</span> output + <span class="hljs-variable language_">self</span>.bias
+</code></pre>
+</div></details>
+<h2 id="02-megatron-经典配对mlp-与-mha-的列行切分推导"><span class="step-badge">02</span> Megatron 经典配对：MLP 与 MHA 的列+行切分推导</h2>
+<p>Transformer 由 <strong>MLP</strong> 与 <strong>MHA（多头注意力）</strong> 两大子模块构成。两者均可无缝套用「<strong>先 Column-Linear、后 Row-Linear</strong>」的 Megatron 切分范式。</p>
+<div class="formula-card"><p class="box-label">公式推导 · 为何必须「先列后行」而非「先行后列」？</p>
+<p><strong>1. MLP 块：$\text{MLP}(X) = \sigma(X W_1) W_2$</strong>（其中 $\sigma$ 为 GELU / SwiGLU 等逐元素非线性激活）</p>
+<ul>
+<li>
+<p><strong>先列后行（Megatron 方案）</strong>：</p>
+<ol>
+<li>$W_1 = [W_{1,1} \mid \dots \mid W_{1,N}]$ 按列切分，$W_2 = [W_{2,1}^\top \mid \dots \mid W_{2,N}^\top]^\top$ 按行切分。</li>
+<li>因为 $\sigma(\cdot)$ 是<strong>逐元素运算</strong>，满足分块可交换性：
+\[
+     Z = \sigma\!\left(X [W_{1,1} \mid \dots \mid W_{1,N}]\right) = \big[\underbrace{\sigma(X W_{1,1})}_{Z_1} \;\big|\; \dots \;\big|\; \underbrace{\sigma(X W_{1,N})}_{Z_N}\big]
+     \]
+每卡直接算出列切分激活 $Z_i \in \mathbb{R}^{(b\cdot s) \times (h_{\text{ff}}/N)}$，<strong>中间零通信</strong>！</li>
+<li>紧接着 $Z_i$ 的分片形态恰好是 Row-Linear 所需的输入形态，各卡计算 $Z_i W_{2,i}$ 后执行 <strong>1 次 AllReduce</strong>：
+\[
+     Y = \sum_{i=1}^N Z_i W_{2,i} = \sum_{i=1}^N \sigma(X W_{1,i}) W_{2,i}
+     \]</li>
+</ol>
+<ul>
+<li><strong>通信总量</strong>：前向仅 <strong>1 次 AllReduce</strong>（开头的 Broadcast 因输入已同步可省略），反向仅在 $W_1$ 输入处 <strong>1 次 AllReduce</strong>。</li>
+</ul>
+</li>
+<li>
+<p><strong>反例：如果改为「先行后列」会怎样？</strong></p>
+<ul>
+<li>第一层 Row-Linear 得到局部和 $U^{(i)} = X_i W_{1,i}$。由于非线性函数<strong>不满足可加性</strong>：
+\[
+    \sigma\!\left(\sum_{i=1}^N U^{(i)}\right) \neq \sum_{i=1}^N \sigma(U^{(i)})
+    \]
+必须在激活函数<strong>之前</strong>强制插入一次 AllReduce，再在第二层 Column-Linear 输出处执行 AllGather——通信次数直接翻倍，彻底丧失切分衔接优势！</li>
+</ul>
+</li>
+</ul>
+<p><strong>2. MHA / GQA 块：沿注意力头维度天然独立切分</strong></p>
+<ul>
+<li>将 $W_Q, W_K, W_V$ 沿 <code>num_attention_heads</code> 维度<strong>列并行</strong>切分，每张 GPU 持有 $a / N$ 个<strong>完整注意力头</strong>：
+\[
+  Q_i = X W_{Q,i},\quad K_i = X W_{K,i},\quad V_i = X W_{V,i}
+  \]</li>
+<li>由于每个注意力头的 $\text{Attention}(Q_i, K_i, V_i) = \text{Softmax}\!\left(\frac{Q_i K_i^\top}{\sqrt{d_k}}\right) V_i$ 彼此完全独立，各卡本地即可完成全部注意力计算，输出 $O_i \in \mathbb{R}^{b \times s \times (h/N)}$ 天然处于列切分状态。</li>
+<li>随后直接送入按行切分的输出投影矩阵 $W_{O,i}$，最后通过 <strong>1 次 AllReduce</strong> 汇总：
+\[
+  Y_{\text{attn}} = \sum_{i=1}^N O_i W_{O,i}
+  \]</li>
+</ul>
+</div>
+<figure class="book-figure"><img src="../../assets/images/tp_diagram4.png" alt="Transformer MLP 块「列并行 + 行并行」组合示意图" loading="lazy" /><figcaption>Transformer MLP 块「列并行 + 行并行」组合示意图</figcaption></figure>
+<figure class="book-figure"><img src="../../assets/images/tp_full_diagram.png" alt="完整 Transformer 层（MHA + MLP）的张量并行结构图" loading="lazy" /><figcaption>完整 Transformer 层（MHA + MLP）的张量并行结构图</figcaption></figure>
+<p class="takeaway"><strong>工程法则（GQA / MQA 的 TP 上限约束）：</strong>该方法同样适用于 <a href="https://arxiv.org/abs/1911.02150">MQA</a> 与 <a href="https://arxiv.org/abs/2305.13245">GQA</a>，但必须保证每个 TP rank 持有完整的注意力头。在 GQA 下，模型拥有 <code>num_attention_heads</code> 个 Q 头和 <code>num_kv_heads</code> 个 K/V 头（例如 Llama-3 8B 为 32 个 Q 头、8 个 KV 头）：通常应保持 $\text{TP} \le \text{num\_kv\_heads}$（即 $\text{TP} \le 8$）；若强行扩展至 $\text{TP}=16$ 甚至 32，则必须跨卡复制 K/V 头并在反向传播中额外维护同步。</p>
+<h2 id="03-关键路径通信暴露与-tp-扩展性实测"><span class="step-badge">03</span> 关键路径通信暴露与 TP 扩展性实测</h2>
+<p>与 ZeRO 可将通信完全隐藏在计算流背后不同，TP 将 AllReduce 直接嵌入到了每一层前向/反向的<strong>关键路径（critical path）</strong>之中——必须先完成 AllReduce，后续的 LayerNorm 才能启动。</p>
+<figure class="book-figure"><img src="../../assets/images/tp_overlap.svg" alt="张量并行前向传播中的计算与暴露通信时间线" loading="lazy" /><figcaption>张量并行前向传播中的计算与暴露通信时间线</figcaption></figure>
+<ul>
+<li><strong>部分重叠优化</strong>：通过分块矩阵乘法 + 异步通信/计算，可实现部分隐藏（例如 Megatron-LM / Nanotron 将 AllGather 与 FC1 计算切块异步流水；Domino <a class="cite-ref" id="citeref-wang2024domino" href="#ref-wang2024domino" title="Domino: Eliminating Communication in LLM Training via Generic Tensor Slicing and Overlapping">[Guanhua Wang et al., 2024]</a> 进一步探索细粒度张量切片重叠）。</li>
+<li><strong>LayerNorm 与 Dropout 的微妙细节</strong>：在纯 TP 中，各卡经 AllReduce 看到的激活完全一致，因此 LayerNorm 权重在反向传播后<strong>天然同步</strong>，无需额外梯度 AllReduce；但 Dropout 必须在各 TP rank 间<strong>同步随机数种子</strong>以保证 mask 一致。</li>
+<li><strong>单节点 NVLink vs 跨节点网络断崖</strong>：实测表明，当 TP 从 8 跨入 16 / 32 时，互联带宽从节点内高速 NVLink 骤降为节点间 EFA/IB 网络，暴露通信迅速吞噬计算时间，单卡吞吐断崖下跌。</li>
+</ul>
+<div class="plotly-embed"><iframe src="../../assets/data/benchmarks/tp_scaling.html" title="张量并行（TP）节点内 vs 跨节点扩展效率" data-height="460" style="height:460px;" loading="lazy"></iframe></div>
+<p>尽管吞吐随 TP 升高而下降（左图），但显存压力大幅释放使单次可容纳的 batch size 显著增大（右图）。在 70B 参数模型上，增大 TP 将参数、梯度、优化器状态和线性层中间激活同步分摊到各卡，使 70B 模型首次能放进单节点 8 卡内：</p>
+<div class="plotly-embed"><iframe src="../../assets/data/benchmarks/tp_memoryusage.html" title="张量并行（TP）单卡显存占用实测" data-height="460" style="height:460px;" loading="lazy"></iframe></div>
+<h2 id="04-序列并行sp零额外通信压榨残余激活显存"><span class="step-badge">04</span> 序列并行（SP）：零额外通信压榨残余激活显存</h2>
+<div class="intuition-box"><p class="box-label">核心原理 · SP 与上下文并行（CP）的术语区分</p>
+纯 TP 之后，LayerNorm 与 Dropout 仍需完整隐藏维 $h$ 来求均值与方差：
+\[
+\text{LayerNorm}(x) = \gamma \cdot \frac{x - \mu}{\sqrt{\sigma^2 + \epsilon}} + \beta, \qquad \mu = \text{mean}_h(x),\;\sigma^2 = \text{var}_h(x)
+\]
+因此它们无法沿 $h$ 切分，被迫在每卡保存完整 $(b, s, h)$ 激活。<strong>序列并行（Sequence Parallelism，SP）</strong><a class="cite-ref" id="citeref-korthikanti2022recomputation" href="#ref-korthikanti2022recomputation" title="Reducing Activation Recomputation in Large Transformer Models">[Vijay Korthikanti et al., 2022]</a> 将这部分残余区域改沿<strong>序列维 $s$</strong> 切分为 $(b, s/\text{TP}, h)$。注意：<strong>SP 必须与 TP 紧耦合使用</strong>，仅切分 LayerNorm/Dropout 等非 TP 区域；而针对超长序列 Attention 瓶颈的 Ring Attention 技术，本书统一称为<strong>上下文并行（Context Parallelism，CP）</strong>，可独立于 TP 使用。</div>
+<figure class="book-figure"><img src="../../assets/images/tp_sp_diagram.png" alt="纯 TP 与 TP+SP 的集合通信算子对照（前向：f = 空操作，f* = AllReduce，g = AllGather，g* = ReduceScatter；反向：f = AllReduce，f* = 空操作，g = ReduceScatter，g* = AllGather）" loading="lazy" /><figcaption>纯 TP 与 TP+SP 的集合通信算子对照（前向：f = 空操作，f* = AllReduce，g = AllGather，g* = ReduceScatter；反向：f = AllReduce，f* = 空操作，g = ReduceScatter，g* = AllGather）</figcaption></figure>
+<h3 id="共轭算子对变换与零额外通信字节证明">共轭算子对变换与零额外通信字节证明</h3>
+<p>在纯 TP 中，前向使用共轭对 $(f, f^*) = (\text{no-op}, \text{AllReduce})$，反向对调为 $(\text{AllReduce}, \text{no-op})$。
+引入 SP 后，将其替换为共轭对 $(g, g^*)$：</p>
+<ul>
+<li><strong>前向</strong>：$g = \text{AllGather}$（SP → TP 入口，拼回完整序列 $s$），$g^* = \text{ReduceScatter}$（TP → SP 出口，一步完成行线性归约求和 + 沿序列维 $s$ 重新切分）。</li>
+<li><strong>反向</strong>：共轭对调为 $g = \text{ReduceScatter}$，$g^* = \text{AllGather}$。</li>
+</ul>
+<div class="formula-card"><p class="box-label">公式推导 A · 为什么 AllReduce 拆为 ReduceScatter + AllGather 严格零额外通信字节？</p>
+<p>设单层激活张量总字节数为 $M = b \cdot s \cdot h \cdot \text{bytes}$，张量并行度为 $N = \text{TP}$。在标准 Ring 集合通信算法下，单张 GPU 的通信数据量为：</p>
+<ul>
+<li>一次 <strong>AllGather</strong>（还原完整 $M$）：$\displaystyle V_{\text{AG}} = \frac{N-1}{N} M$</li>
+<li>一次 <strong>ReduceScatter</strong>（归约并切分 $M$）：$\displaystyle V_{\text{RS}} = \frac{N-1}{N} M$</li>
+<li>一次 <strong>AllReduce</strong>（本质即 1 次 ReduceScatter + 1 次 AllGather）：
+\[
+  V_{\text{AR}} = V_{\text{RS}} + V_{\text{AG}} = \frac{2(N-1)}{N} M
+  \]</li>
+</ul>
+<p>现在对比<strong>单个 Transformer 层（1 个 Attention + 1 个 MLP）</strong>的每卡总通信字节数：</p>
+<ol>
+<li>
+<p><strong>原生 TP（Vanilla TP）</strong>：</p>
+<ul>
+<li>前向：2 次 AllReduce $\implies 2 \times \frac{2(N-1)}{N} M = \frac{4(N-1)}{N} M$</li>
+<li>反向：2 次 AllReduce $\implies 2 \times \frac{2(N-1)}{N} M = \frac{4(N-1)}{N} M$</li>
+<li><strong>单层总通信量</strong>：$\displaystyle V_{\text{TP}} = \frac{8(N-1)}{N} M$</li>
+</ul>
+</li>
+<li>
+<p><strong>TP + SP</strong>：</p>
+<ul>
+<li>前向：2 次 AllGather ($g$) + 2 次 ReduceScatter ($g^*$)
+\[
+     2 \times \frac{N-1}{N} M + 2 \times \frac{N-1}{N} M = \frac{4(N-1)}{N} M
+     \]</li>
+<li>反向：2 次 ReduceScatter ($g$) + 2 次 AllGather ($g^*$)
+\[
+     2 \times \frac{N-1}{N} M + 2 \times \frac{N-1}{N} M = \frac{4(N-1)}{N} M
+     \]</li>
+<li><strong>单层总通信量</strong>：$\displaystyle V_{\text{TP+SP}} = \frac{8(N-1)}{N} M \equiv V_{\text{TP}}$</li>
+</ul>
+</li>
+</ol>
+<p><strong>结论</strong>：TP+SP 将单层前向通信原语个数从 2 次变为 4 次，但<strong>总通信字节数严格零增加</strong>！在大模型大张量带宽主导区间，额外 kernel 启动延迟几乎可忽略，相当于<strong>免费换取 SP 区域的巨额激活显存削减</strong>。</p>
+</div>
+<div class="formula-card"><p class="box-label">公式推导 B · SP 如何将 LayerNorm / Dropout / 残余激活显存精确削减至 $1/\text{TP}$？</p>
+<p>按 Megatron-LM <a class="cite-ref" href="#ref-korthikanti2022recomputation" title="Reducing Activation Recomputation in Large Transformer Models">[Vijay Korthikanti et al., 2022]</a> 与 Nanotron <code>memory.js</code> 的 BF16 混合精度显存模型（激活每元素 2 字节，Dropout 布尔掩码每元素 1 字节），观察<strong>选择性激活重计算</strong>下单个 Transformer 层的激活显存构成：</p>
+<ol>
+<li>
+<p><strong>仅用 TP 时，无法沿 $h$ 切分的复制态激活</strong>（每卡均存完整 $(b, s, h)$）：</p>
+<ul>
+<li>2 个 LayerNorm 输入（Attention 前 + MLP 前）：$2 \times (2 b s h) = 4 b s h$ 字节</li>
+<li>2 个 Dropout 掩码（Attention 后 + MLP 后）：$2 \times (1 b s h) = 2 b s h$ 字节</li>
+<li>2 个 Column-Linear 输入（QKV 投影输入 + MLP FC1 输入）：$2 \times (2 b s h) = 4 b s h$ 字节</li>
+<li><strong>未切分项小计</strong>：$\displaystyle M_{\text{replicated}}^{\text{TP}} = 10\, b s h \text{ 字节/层}$（外加输出交叉熵 logits $4 b s v$ 字节）</li>
+</ul>
+<p>此时单层线性相关激活总量（以 GELU MLP 为例，令 $h_{\text{ff}} = 4h$）为：
+\[
+   M_{\text{layer}}^{\text{TP}} = \underbrace{10\, b s h}_{\text{不随 TP 缩小！}} + \frac{24\, b s h}{\text{TP}}
+   \]
+可见当 $\text{TP}=8$ 时，原本只占一小部分的 $10 b s h$ 竟反超成为全层最大的激活显存大户（占总激活的 $10 / (10 + 3) \approx 77\%$）！</p>
+</li>
+<li>
+<p><strong>启用 TP + SP 后</strong>：</p>
+<ul>
+<li>所有处于 SP 区域的张量均按序列维切分为 $(b, s/\text{TP}, h)$：LayerNorm 输入变为 $\frac{2 b s h}{\text{TP}}$，Dropout 掩码变为 $\frac{b s h}{\text{TP}}$；</li>
+<li>进入 Column-Linear 前经 AllGather 临时还原的 $(b, s, h)$ 输入张量在完成前向矩阵乘后<strong>立即释放</strong>，反向传播时再按需重新 AllGather 一次，因此只需持久化存储 $(b, s/\text{TP}, h)$ 分片；</li>
+<li><strong>SP 区域激活显存严格缩小为 $1/\text{TP}$</strong>：
+\[
+     M_{\text{SP-region}}^{\text{TP+SP}} = \frac{10\, b s h}{\text{TP}} \implies M_{\text{layer}}^{\text{TP+SP}} = \frac{34\, b s h}{\text{TP}}
+     \]</li>
+<li>整个网络各处需要驻留显存的最大单张量激活体积，从 $(b, s, h)$ 彻底降至：
+\[
+     \max \text{Activation Tensor Size} = \frac{b \cdot s \cdot h}{\text{TP}}
+     \]</li>
+</ul>
+</li>
+</ol>
+</div>
+<h3 id="逐步追踪tpsptp2中-mlp-的张量形状流转">逐步追踪：TP+SP（TP=2）中 MLP 的张量形状流转</h3>
+<ol>
+<li><strong>初始 LayerNorm（SP 区域）</strong>：输入 $X_1^*, X_2^*$ 形状为 $(b, s/2, h)$，各卡独立完成 LayerNorm，输出 $Y_1^*, Y_2^*$。</li>
+<li><strong>SP → TP 切换（$g = \text{AllGather}$）</strong>：沿序列维拼回完整 $Y$ $(b, s, h)$，满足后续列线性层的完整输入要求。</li>
+<li><strong>第一线性层 + GELU（TP 区域）</strong>：列线性层 $A_1, A_2$ 输出切分隐藏维，本地独立做 GELU，得到 $Z_1^*, Z_2^*$，形状为 $(b, s, h/2)$（对应扩维后的 $h_{\text{ff}}/2$）。</li>
+<li><strong>第二线性层（TP 区域）</strong>：行线性层 $B_1, B_2$ 将隐藏维投影回 $h$，局部结果 $W_1, W_2$ 形状为 $(b, s, h)$，尚待求和。</li>
+<li><strong>TP → SP 切换（$g^* = \text{ReduceScatter}$）</strong>：一步完成跨卡求和归约 + 沿序列维切分，直接输出 $W_1^*, W_2^*$，形状回到 $(b, s/2, h)$。</li>
+</ol>
+<figure class="book-figure"><img src="../../assets/images/tp_sp_diagram_zoomed.png" alt="TP+SP 单个 MLP 模块张量形状与集合通信逐步演变图" loading="lazy" /><figcaption>TP+SP 单个 MLP 模块张量形状与集合通信逐步演变图</figcaption></figure>
+<h3 id="激活张量hiddenstates维度分片速查表">激活张量（<code>hidden_states</code>）维度分片速查表</h3>
+<p><strong>Transformer 层内部前向流转：</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>区域</th>
+<th>仅 TP（TP only）</th>
+<th>TP + SP（TP with SP）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>进入 TP（Column-Linear）</td>
+<td>$h$：切分（<code>weight_out</code> 切分）<br>$s$：完整</td>
+<td>$h$：切分（<code>weight_out</code> 切分）<br>$s$：<strong>AllGather</strong> 恢复完整</td>
+</tr>
+<tr>
+<td>TP 区域内部</td>
+<td>$h$：切分<br>$s$：完整</td>
+<td>$h$：切分<br>$s$：完整</td>
+</tr>
+<tr>
+<td>离开 TP（Row-Linear）</td>
+<td>$h$：完整（<code>weight_out</code> 完整 + <strong>AllReduce</strong> 保证正确性）<br>$s$：完整</td>
+<td>$h$：完整（<code>weight_out</code> 完整 + <strong>ReduceScatter</strong> 保证正确性）<br>$s$：<strong>ReduceScatter</strong> 切分为分片</td>
+</tr>
+<tr>
+<td>SP 区域（LN / Dropout）</td>
+<td>$h$：完整<br>$s$：完整</td>
+<td>$h$：完整<br>$s$：切分</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>词嵌入层（Embedding Layer）：</strong></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>区域</th>
+<th>原生 TP（Vanilla TP）</th>
+<th>TP + SP（TP with SP）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>嵌入层（按词表维度切分的 Row-Linear）</td>
+<td>$h$：完整（<code>weight_out</code> 完整 + <strong>AllReduce</strong> 保证正确性）<br>$s$：完整</td>
+<td>$h$：完整（<code>weight_out</code> 完整 + <strong>ReduceScatter</strong> 保证正确性）<br>$s$：<strong>ReduceScatter</strong> 切分为分片</td>
+</tr>
+</tbody>
+</table></div>
+<figure class="book-figure"><img src="../../assets/images/tp_sp_overlap.svg" alt="TP+SP 模式下 MLP 层计算与通信（AllGather / ReduceScatter）时间线" loading="lazy" /><figcaption>TP+SP 模式下 MLP 层计算与通信（AllGather / ReduceScatter）时间线</figcaption></figure>
+<blockquote>
+<p><strong>工程细节（SP 下 LayerNorm 的梯度同步）：</strong> 开启 SP 后，各 TP rank 上的 LayerNorm 处理的是不同序列片段，其反向梯度不再天然一致，因此必须在反向传播时对 LayerNorm 参数梯度执行一次 AllReduce（类似 DP）。好在每层 LayerNorm 仅含 $2h$ 量级参数，通信开销几乎可忽略不计。</p>
+</blockquote>
+<h2 id="05-交互显存实验tpsp-基准实测与架构边界"><span class="step-badge">05</span> 交互显存实验、TP+SP 基准实测与架构边界</h2>
+<p>在下方交互显存预测器中，建议选中 <strong>Llama-3 70B</strong>，将并行配置设为 <strong><code>TP=8</code>、<code>DP=1</code>、<code>ZeRO-0</code></strong>，然后反复勾选/取消 <strong><code>序列并行 SP</code></strong>，实时验证上述公式推导中激活显存的大幅回落：</p>
+<div class="interactive-widget" data-widget="hf-memory-predictor"></div>
+<p>在 70B 参数模型实测中，启用 TP+SP 进一步压低单卡峰值显存，使得 $\text{TP+SP}=16$ 下即可容纳 16k 序列长度（显著优于纯 TP）：</p>
+<div class="plotly-embed"><iframe src="../../assets/data/benchmarks/tp_sp_memoryusage.html" title="张量并行 + 序列并行（TP+SP）显存对比" data-height="460" style="height:460px;" loading="lazy"></iframe></div>
+<p>而在 3B 参数、序列长度 4096 的扩展性基准测试中，TP+SP 呈现出与纯 TP 相同的「节点内高效、跨节点断崖」规律——但相同 TP 度下能够塞进远大于纯 TP 的批次大小：</p>
+<div class="plotly-embed"><iframe src="../../assets/data/benchmarks/tp_sp_scaling.html" title="TP+SP 吞吐扩展效率实测" data-height="460" style="height:460px;" loading="lazy"></iframe></div>
+<div class="compare-grid">
+<div class="compare-card"><h4>仅张量并行（Vanilla TP）</h4>
+    <ul>
+      <li><strong>单层通信量</strong>：$\frac{8(N-1)}{N} M$（前向 2 AR + 反向 2 AR）</li>
+      <li><strong>LN / Dropout 激活</strong>：全量复制 $(b, s, h)$，不随 TP 缩小</li>
+      <li><strong>LayerNorm 梯度</strong>：天然一致，无需同步</li>
+      <li><strong>适用范围</strong>：单节点 NVLink 内（$\text{TP} \le 8$）</li>
+    </ul></div>
+<div class="compare-card"><h4>张量并行 + 序列并行（TP + SP）</h4>
+    <ul>
+      <li><strong>单层通信量</strong>：$\frac{8(N-1)}{N} M$（前向 2 AG + 2 RS，反向共轭），<strong>零额外字节</strong></li>
+      <li><strong>LN / Dropout 激活</strong>：按序列维切分 $(b, s/\text{TP}, h)$，严格降至 $1/\text{TP}$</li>
+      <li><strong>LayerNorm 梯度</strong>：需小体积 AllReduce 同步（开销可忽略）</li>
+      <li><strong>工程默认选择</strong>：只要开启 TP，<strong>几乎总是同时开启 SP</strong>（同样限于节点内 $\text{TP} \le 8$）</li>
+    </ul></div>
+</div>
+<p class="takeaway"><strong>TP + SP 的两大架构硬边界：</strong>① 当序列长度 $s$ 持续拉长（如 64k/128k）时，TP 区域内部仍持有完整序列长度 $s$，Attention 激活与计算依然会爆显存 → 需引入下一章的<strong>上下文并行（Context Parallelism，Part 4）</strong>；② 当模型参数规模超过单节点 $\text{TP}=8$ 的显存容量时，跨节点扩展 TP 会因 EFA/IB 通信带宽骤降而严重失速 → 需引入跨节点低通信量的<strong>流水线并行（Pipeline Parallelism，Part 5）</strong>。</p>
+</article>
+      
+      <section class="endnotes-section" id="references"><h2>参考文献（References）</h2><ol><li id="ref-wang2024domino">Guanhua Wang and Chengming Zhang and Zheyu Shen and Ang Li and Olatunji Ruwase. (2024). <strong>Domino: Eliminating Communication in LLM Training via Generic Tensor Slicing and Overlapping</strong> <a href="https://arxiv.org/abs/2409.15241" target="_blank" rel="noopener">[链接]</a> <a class="fn-back" href="#citeref-wang2024domino" title="跳回正文引用处">↩ 返回正文</a></li><li id="ref-korthikanti2022recomputation">Vijay Korthikanti and Jared Casper and Sangkug Lym and Lawrence McAfee and Michael Andersch and Mohammad Shoeybi and Bryan Catanzaro. (2022). <strong>Reducing Activation Recomputation in Large Transformer Models</strong> <a href="https://arxiv.org/abs/2205.05198" target="_blank" rel="noopener">[链接]</a> <a class="fn-back" href="#citeref-korthikanti2022recomputation" title="跳回正文引用处">↩ 返回正文</a></li></ol></section>
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../data-parallelism/"><span class="pager-dir">← 上一章 (Part 2)</span><span class="pager-title">数据并行与 ZeRO</span></a>
+        <a class="pager-card next" href="../context-parallelism/"><span class="pager-dir">下一章 (Part 4) →</span><span class="pager-title">上下文并行</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#01-矩阵分块代数列并行与行并行的前反向推导">01 矩阵分块代数：列并行与行并行的前反向推导</a></li><li class="toc-h2"><a href="#02-megatron-经典配对mlp-与-mha-的列行切分推导">02 Megatron 经典配对：MLP 与 MHA 的列+行切分推导</a></li><li class="toc-h2"><a href="#03-关键路径通信暴露与-tp-扩展性实测">03 关键路径通信暴露与 TP 扩展性实测</a></li><li class="toc-h2"><a href="#04-序列并行sp零额外通信压榨残余激活显存">04 序列并行（SP）：零额外通信压榨残余激活显存</a></li><li class="toc-h3"><a href="#共轭算子对变换与零额外通信字节证明">共轭算子对变换与零额外通信字节证明</a></li><li class="toc-h3"><a href="#逐步追踪tpsptp2中-mlp-的张量形状流转">逐步追踪：TP+SP（TP=2）中 MLP 的张量形状流转</a></li><li class="toc-h3"><a href="#激活张量hiddenstates维度分片速查表">激活张量（hidden_states）维度分片速查表</a></li><li class="toc-h2"><a href="#05-交互显存实验tpsp-基准实测与架构边界">05 交互显存实验、TP+SP 基准实测与架构边界</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>

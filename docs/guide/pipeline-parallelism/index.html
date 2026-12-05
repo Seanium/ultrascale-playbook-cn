@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>流水线并行（Pipeline Parallelism） · 交互精学版 · Ultra-Scale Playbook</title>
+  <meta name="description" content="AFAB、1F1B、交错调度与 ZeroBubble / DualPipe" />
+  <link rel="stylesheet" href="../../assets/styles.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github-dark.min.css" />
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']], processEscapes: true, tags: 'ams' },
+      options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] }
+    };
+  </script>
+  <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+  <div class="progress-bar" id="readProgress"></div>
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-btn" id="menuToggle" aria-label="打开章节目录">☰</button>
+      <a class="brand" href="../index.html">Ultra-Scale Playbook<span>交互精学版</span></a>
+    </div>
+    <div class="header-right">
+      <nav class="version-switch" aria-label="切换阅读版本">
+        <a href="./" class="active">交互精学版</a>
+        <a href="../../pipeline-parallelism/" class="">完整译文版</a>
+      </nav>
+      <a class="icon-btn" href="https://huggingface.co/spaces/nanotron/ultrascale-playbook" target="_blank" rel="noopener">原文 ↗</a>
+      <a class="icon-btn" href="https://github.com/Seanium/ultrascale-playbook-cn" target="_blank" rel="noopener" aria-label="GitHub 仓库" title="查看 GitHub 仓库">
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <button type="button" class="icon-btn" id="themeToggle">☾ 深色</button>
+    </div>
+  </header>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+  <div class="page-shell">
+    <aside class="sidebar" id="sidebarNav" aria-label="全书章节导航"><div class="sidebar-group-title">概览与单卡</div>
+<a class="nav-link" href="../index.html"><span class="nav-part">P0</span><span>导言与总览</span></a>
+<a class="nav-link" href="../single-gpu/"><span class="nav-part">P1</span><span>单卡训练基础</span></a>
+<div class="sidebar-group-title">5D 并行技术</div>
+<a class="nav-link" href="../data-parallelism/"><span class="nav-part">P2</span><span>数据并行与 ZeRO</span></a>
+<a class="nav-link" href="../tensor-parallelism/"><span class="nav-part">P3</span><span>张量与序列并行</span></a>
+<a class="nav-link" href="../context-parallelism/"><span class="nav-part">P4</span><span>上下文并行</span></a>
+<a class="nav-link active" href="../pipeline-parallelism/"><span class="nav-part">P5</span><span>流水线并行</span></a>
+<div class="sidebar-group-title">全局与选型</div>
+<a class="nav-link" href="../5d-parallelism/"><span class="nav-part">P6</span><span>专家并行与 5D 全景</span></a>
+<a class="nav-link" href="../best-config/"><span class="nav-part">P7</span><span>寻找最优训练配置</span></a>
+<div class="sidebar-group-title">底层与附录</div>
+<a class="nav-link" href="../gpu-deep-dive/"><span class="nav-part">P8</span><span>深入 GPU 底层与 FP8</span></a>
+<a class="nav-link" href="../appendix/"><span class="nav-part">P9</span><span>总结、参考与附录 A0–A3</span></a></aside>
+    <main class="article-wrap">
+      <header class="chapter-header">
+        <div class="chapter-kicker">Part 5 · 交互精学版</div>
+        <h1 class="chapter-title">流水线并行（Pipeline Parallelism）</h1>
+        <p class="chapter-subtitle">AFAB、1F1B、交错调度与 ZeroBubble / DualPipe</p>
+        <div class="chapter-meta">
+          <span>原著：Hugging Face Nanotron 团队（Nouamane Tazi 等, 2025）</span>
+          <span>·</span>
+          <a href="../../pipeline-parallelism/">切换至完整译文版 →</a>
+          <span>·</span>
+          <a href="https://huggingface.co/spaces/nanotron/ultrascale-playbook" target="_blank" rel="noopener">Hugging Face 原版 ↗</a>
+        </div>
+      </header>
+      <article class="prose"><div class="guide-hero-grid">
+  <div class="guide-card accent-blue">
+    <div class="guide-card-title">按层切分 · 跨节点通信友好</div>
+    <p>将 $L$ 层 Transformer 沿深度切分到 $p$ 张卡，参数/梯度/优化器显存均降至 $1/p$。仅在阶段边界做点对点（P2P）激活传输，通信量远低于 TP 的层内集合通信。</p>
+  </div>
+  <div class="guide-card accent-red">
+    <div class="guide-card-title">两大本质瓶颈 · 气泡与激活</div>
+    <p>层间串行依赖制造了流水线空等（Bubble）；拆出 $m$ 个微批次可压低气泡至 $\frac{p-1}{m+p-1}$，但朴素 AFAB 须囤积全部 $m$ 份激活，导致显存爆炸。</p>
+  </div>
+  <div class="guide-card accent-amber">
+    <div class="guide-card-title">1F1B → 交错 1F1B（Llama 3.1）</div>
+    <p>1F1B 提前穿插反向，峰值激活从 $m$ 降至 $p$；交错 1F1B 为每卡分配 $v$ 个虚拟块，气泡再降 $v\times$，代价是 P2P 通信量同步放大 $v\times$。</p>
+  </div>
+  <div class="guide-card accent-green">
+    <div class="guide-card-title">细粒度拆解 · ZeroBubble / DualPipe</div>
+    <p>把反向 $B$ 拆成输入梯度 $B_x$（关键路径）与权重梯度 $B_w$（可延迟填充空隙），结合双向流（DeepSeek-V3 DualPipe），将气泡压至近零。</p>
+  </div>
+</div>
+<h2 id="01-跨节点瓶颈与按层切分为什么需要流水线并行"><span class="step-badge">01</span> 跨节点瓶颈与按层切分：为什么需要流水线并行？</h2>
+<p>张量并行（TP）要求在<strong>每一层内部</strong>执行多次 AllReduce / ReduceScatter + AllGather。当模型规模达到 70B+、单节点 4–8 张 GPU 放不下完整权重时，若强行把 TP 跨节点扩展，通信会撞上带宽陡降的节点间网络（IB / RoCE），实测跨节点带宽如下：</p>
+<div class="plotly-embed"><iframe src="../../assets/data/benchmarks/pp_comm_bandwidth.html" title="流水线并行（PP）点对点通信带宽分析" data-height="460" style="height:460px;" loading="lazy"></iframe></div>
+<p><em>集群实测：跨不同节点数（每节点 8 卡）时 AllReduce、AllGather、ReduceScatter 的有效带宽中位数（实线）与 5%–95% 分位区间（阴影）。节点数一旦大于 1，集合通信带宽迅速衰减。</em></p>
+<p><strong>流水线并行（Pipeline Parallelism，PP）</strong> 沿<strong>模型深度（层）</strong>切分，而非层内隐藏维度：例如 8 张 GPU 训练 32 层模型时，GPU 0 持有第 1–4 层，GPU 1 持有第 5–8 层，依此类推。每张卡只存储 $1/p$ 的权重、梯度与优化器状态，只在阶段边界通过轻量 <strong>Send / Recv（P2P）</strong> 传递隐藏状态张量。先看 8B 模型在不同 PP 并行度下的单卡显存实测：</p>
+<div class="plotly-embed"><iframe src="../../assets/data/benchmarks/pp_memoryusage.html" title="流水线并行（PP）单卡显存占用实测" data-height="460" style="height:460px;" loading="lazy"></iframe></div>
+<div class="intuition-box"><p class="box-label">核心原理 · 为什么参数降为 1/p，激活显存却几乎没变？</p>
+<p>观察上方 8B 显存实测图：参数、梯度、优化器状态随 $p$ 成反比缩减，但<strong>单卡峰值激活显存几乎保持水平</strong>。原因在于流水线调度中的在途微批次（in-flight micro-batches）数量：</p>
+<ul>
+<li>每张 GPU 仅持有总层数的 $1/p$，单微批次激活量确实缩小为 $A_{\text{full}} / p$；</li>
+<li>但在标准 1F1B 调度下，第 0 号阶段在收到第一个微批次的反向梯度之前，必须先向流水线中连续灌入 $p$ 个微批次的前向计算，并把它们的激活全部留在显存中；</li>
+<li>因此第 0 号阶段的峰值激活显存为：</li>
+</ul>
+<p>\[
+M_{\text{act, stage 0}} \approx p \times \frac{A_{\text{full}}}{p} = A_{\text{full}}
+\]</p>
+<p>简言之，<strong>PP 切分了静态模型状态（参数/梯度/优化器），但本身不减少峰值激活显存</strong>。若显存瓶颈由长序列激活引起，必须配合激活重计算、SP 或 CP。</p>
+</div>
+<p class="takeaway"><strong>工程法则：</strong>将高带宽敏感的 <strong>TP 限制在单节点 NVLink 域内</strong>（$TP \le 8$），将低通信频次的 <strong>PP 用于跨节点扩展</strong>；同时注意 PP 与 ZeRO-3 均按层切分权重（详见 Part 6 对比），工程中常将 PP 与 ZeRO-1/2 组合（如 DeepSeek-V3 使用 PP + ZeRO-1）。</p>
+<h2 id="02-朴素串行与-afab-调度气泡公式分步推导"><span class="step-badge">02</span> 朴素串行与 AFAB 调度：气泡公式分步推导</h2>
+<p>把模型层顺次放到 $p$ 张卡上后，每张卡的输入强依赖于上一张卡的输出，反向梯度强依赖于下一张卡的回传。如果把整个批次当作 1 个整体顺序跑完（Naive PP），任一时刻只有 1 张卡在工作，其余 $p-1$ 张卡全部空转：</p>
+<figure class="book-figure"><img src="../../assets/images/pp_afab.svg" alt="16 层模型分布在 4 张 GPU 上的朴素流水线并行示例，数字代表层编号（Layer ID）。灰色区域即为算力空转的气泡（Bubble）。" loading="lazy" /><figcaption>16 层模型分布在 4 张 GPU 上的朴素流水线并行示例，数字代表层编号（Layer ID）。灰色区域即为算力空转的气泡（Bubble）。</figcaption></figure>
+<p>为了并行利用各阶段算力，第一步改进是将全局批次切分为 $m$ 个更小的<strong>微批次（micro-batch）</strong>：当 GPU 1 在算微批次 1 时，GPU 0 立即开始算微批次 2。先连续跑完所有 $m$ 个微批次的前向、再统一跑完所有 $m$ 个微批次的反向，即 <strong>AFAB（All-Forward, All-Backward）调度</strong>：</p>
+<figure class="book-figure"><img src="../../assets/images/pp_afab2.svg" alt="使用 8 个微批次的 AFAB 调度时间线。从此图起，方块数字均表示微批次编号（Micro-batch ID），每个方块对应当前卡负责的一整段层。" loading="lazy" /><figcaption>使用 8 个微批次的 AFAB 调度时间线。从此图起，方块数字均表示微批次编号（Micro-batch ID），每个方块对应当前卡负责的一整段层。</figcaption></figure>
+<div class="formula-card"><p class="box-label">公式推导 · AFAB 气泡占比 $f_{\text{bubble}} = \frac{p-1}{m+p-1}$ 与原文 $r_{\text{bubble}} = \frac{p-1}{m}$</p>
+<p>设单微批次在单个流水线阶段上的前向耗时为 $t_f$，反向耗时为 $t_b$（通常 $t_b \approx 2 t_f$），流水线阶段数为 $p$，微批次总数为 $m$。以第 0 号阶段（Stage 0）或全卡统一时间窗口来精确记账：</p>
+<ol>
+<li><strong>理想有效计算时间（无空等）</strong>：每张 GPU 必须完成 $m$ 次前向和 $m$ 次反向，总有效算力耗时为：</li>
+</ol>
+<p>\[
+t_{\text{id}} = m(t_f + t_b)
+\]</p>
+<ol start="2">
+<li><strong>精确计算步长与气泡耗时 $t_{\text{pb}}$</strong>：
+<ul>
+<li>在 AFAB 中，微批次 $0$ 从 Stage $0$ 传到 Stage $p-1$ 需要经过 $p$ 个前向块；随后 Stage $0$ 连续完成剩余 $m-1$ 个前向块，耗时共 $m t_f$。</li>
+<li>但最后一个微批次（编号 $m-1$）离开 Stage $0$ 后，还要依次流过 Stage $1, \dots, p-1$ 共 $(p-1)$ 个阶段的前向，耗时 $(p-1)t_f$，紧接着末级 Stage $p-1$ 启动微批次 $0$（或末级反向链路）回传，反向波阵面从 Stage $p-1$ 回到 Stage $0$ 再耗时 $(p-1)t_b$。</li>
+<li>因此，每张 GPU 在一个完整 step 内的累计空闲气泡时间均为：</li>
+</ul>
+</li>
+</ol>
+<p>\[
+t_{\text{pb}} = (p - 1)t_f + (p - 1)t_b = (p - 1)(t_f + t_b)
+\]</p>
+<ol start="3">
+<li><strong>实际总耗时 $T_{\text{total}}$</strong>：</li>
+</ol>
+<p>\[
+T_{\text{total}} = t_{\text{id}} + t_{\text{pb}} = m(t_f + t_b) + (p - 1)(t_f + t_b) = (m + p - 1)(t_f + t_b)
+\]</p>
+<ol start="4">
+<li><strong>两个等价的气泡指标（务必区分分母）</strong>：
+<ul>
+<li><strong>气泡占总耗时比例（Bubble Fraction，工程最常用，亦对应本页交互计算器）</strong>：</li>
+</ul>
+</li>
+</ol>
+<p>\[
+f_{\text{bubble}} = \frac{t_{\text{pb}}}{T_{\text{total}}} = \frac{(p - 1)(t_f + t_b)}{(m + p - 1)(t_f + t_b)} = \frac{p - 1}{m + p - 1}
+\]</p>
+<ul>
+<li><strong>气泡与理想计算时间之比（原著所用的 $r_{\text{bubble}}$）</strong>：</li>
+</ul>
+<p>\[
+r_{\text{bubble}} = \frac{t_{\text{pb}}}{t_{\text{id}}} = \frac{(p - 1)(t_f + t_b)}{m(t_f + t_b)} = \frac{p - 1}{m}
+\]</p>
+<p>二者满足精确换算关系 $f_{\text{bubble}} = \frac{r_{\text{bubble}}}{1 + r_{\text{bubble}}}$，有效计算利用率则为 $\eta = 1 - f_{\text{bubble}} = \frac{m}{m + p - 1}$。当 $m = 1$（朴素 PP）时，立刻退化为 $r_{\text{bubble}} = p - 1$，$f_{\text{bubble}} = \frac{p - 1}{p}$。</p>
+<ol start="5">
+<li><strong>AFAB 致命短板——峰值激活显存</strong>：由于所有 $m$ 个前向全部结束后才启动第一个反向，Stage 0 必须同时驻留全部 $m$ 个微批次的中间激活：</li>
+</ol>
+<p>\[
+M_{\text{act}}^{\text{AFAB}} = m \cdot A_{\text{stage}} = \frac{m}{p} A_{\text{full}}
+\]</p>
+<p>想要压低气泡就必须令 $m \gg p$，但这会直接让激活显存按 $m$ 线性爆炸！</p>
+</div>
+<details class="problem-details"><summary>👉 Picotron 中的 AFAB 流水线并行源码实现（点击展开）</summary><div class="details-body"><pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">train_step_pipeline_afab</span>(<span class="hljs-params">model, data_loader, tensor_shapes, device, dtype</span>):
+    logging_loss: torch.float32 = <span class="hljs-number">0.0</span>
+    input_tensors, output_tensors = [], []
+    requires_grad_sync = pgm.process_group_manager.cp_dp_world_size &gt; <span class="hljs-number">1</span>
+
+    <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(data_loader.grad_acc_steps): <span class="hljs-comment"># All forward passes</span>
+        input_tensor = pipeline_communicate(operation=<span class="hljs-string">&#x27;recv_forward&#x27;</span>, shapes=tensor_shapes, device=device, dtype=dtype)
+        batch = <span class="hljs-built_in">next</span>(data_loader)
+        batch[<span class="hljs-string">&quot;hidden_states&quot;</span>] = input_tensor.to(device) <span class="hljs-keyword">if</span> input_tensor <span class="hljs-keyword">is</span> <span class="hljs-keyword">not</span> <span class="hljs-literal">None</span> <span class="hljs-keyword">else</span> input_tensor
+        output_tensor = model.forward(input_ids=batch[<span class="hljs-string">&quot;input_ids&quot;</span>].to(device), position_ids=batch[<span class="hljs-string">&quot;position_ids&quot;</span>].to(device), hidden_states=batch[<span class="hljs-string">&quot;hidden_states&quot;</span>])
+        pipeline_communicate(operation=<span class="hljs-string">&#x27;send_forward&#x27;</span>, tensor=output_tensor, device=device, dtype=dtype)
+        
+        <span class="hljs-comment"># calculate loss on the last stage</span>
+        <span class="hljs-keyword">if</span> pgm.process_group_manager.pp_is_last_stage:
+            output_tensor = F.cross_entropy(output_tensor.transpose(<span class="hljs-number">1</span>, <span class="hljs-number">2</span>), batch[<span class="hljs-string">&quot;target_ids&quot;</span>].to(device), reduction=<span class="hljs-string">&#x27;mean&#x27;</span>)
+            logging_loss += output_tensor.item() / data_loader.grad_acc_steps
+
+        input_tensors.append(input_tensor)
+        output_tensors.append(output_tensor)
+
+    <span class="hljs-keyword">for</span> ith_microbatch <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(data_loader.grad_acc_steps): <span class="hljs-comment"># All backward passes</span>
+        <span class="hljs-keyword">if</span> requires_grad_sync:
+            is_last_iteration = (ith_microbatch == data_loader.grad_acc_steps - <span class="hljs-number">1</span>)
+            model.require_backward_grad_sync = is_last_iteration
+        output_tensor_grad = pipeline_communicate(operation=<span class="hljs-string">&#x27;recv_backward&#x27;</span>, shapes=tensor_shapes, device=device, dtype=dtype)
+        input_tensor, output_tensor = input_tensors.pop(<span class="hljs-number">0</span>), output_tensors.pop(<span class="hljs-number">0</span>)
+        input_tensor_grad = model.backward(input_tensor, output_tensor, output_tensor_grad)
+        pipeline_communicate(operation=<span class="hljs-string">&#x27;send_backward&#x27;</span>, tensor=input_tensor_grad, device=device, dtype=dtype)
+
+    <span class="hljs-keyword">return</span> logging_loss
+</code></pre>
+<p><em>代码要点：<code>input_tensors</code> 与 <code>output_tensors</code> 在第一个 <code>for</code> 循环中不断 <code>append</code> 直至存满 <code>grad_acc_steps</code>（即 $m$）个微批次的完整计算图，直到第二个循环才开始 <code>pop(0)</code> 释放——这就是 AFAB 激活显存随 $m$ 线性增长的直接根源。</em></p>
+</div></details>
+<h2 id="03-1f1b-调度如何把峰值激活从-m-降至-p"><span class="step-badge">03</span> 1F1B 调度：如何把峰值激活从 $m$ 降至 $p$？</h2>
+<p>既然显存爆炸是因为反向开始得太晚，<strong>1F1B（One-Forward-One-Backward）调度</strong>的核心改动就是：<strong>一旦最早的微批次抵达最后阶段，立即启动反向传播</strong>；中间稳态阶段每张 GPU 严格交替执行“1 次前向 + 1 次反向”，算完一次反向就立即释放该微批次的激活！</p>
+<figure class="book-figure"><img src="../../assets/images/pp_1f1b.svg" alt="1F1B（一前向一反向）流水线调度时间线：包含预热（Warmup）、稳态（1F1B Steady）与收尾（Cooldown）三个阶段。" loading="lazy" /><figcaption>1F1B（一前向一反向）流水线调度时间线：包含预热（Warmup）、稳态（1F1B Steady）与收尾（Cooldown）三个阶段。</figcaption></figure>
+<div class="formula-card"><p class="box-label">公式推导 · 1F1B 峰值激活严格由 $m$ 降至 $p$，且总气泡不变</p>
+<p>对任意流水线阶段编号 $r \in \{0, 1, \dots, p-1\}$（以 $m \ge p$ 为例），将整个 step 拆为三阶段并追踪其在途激活队列长度 $Q_r$：</p>
+<ol>
+<li><strong>Warmup（预热）阶段</strong>：阶段 $r$ 需要等待微批次 $0$ 向下穿过剩余的 $(p - 1 - r)$ 个阶段并在末级启动反向，因此阶段 $r$ 先连续执行的前向次数为：</li>
+</ol>
+<p>\[
+w_r = \min(p - 1 - r,\; m)
+\]</p>
+<p>预热结束时，阶段 $r$ 显存中暂存了 $w_r$ 份激活（$Q_r = w_r$）。例如 $p = 4$ 时，Stage 0 预热 3 次，Stage 1 预热 2 次，Stage 2 预热 1 次，Stage 3 预热 0 次。</p>
+<ol start="2">
+<li>
+<p><strong>Steady（1F1B 稳态）阶段</strong>：剩余微批次数为 $m - w_r$。在每一轮稳态迭代中：</p>
+<ul>
+<li>先执行 <strong>1 次前向</strong>：在途激活数瞬时上升为 $Q_r^{\text{peak}} = w_r + 1 = p - r$；</li>
+<li>紧接着执行最早微批次的 <strong>1 次反向</strong> 并立刻弹出释放其激活：队列长度回落至 $w_r$。</li>
+<li>由此形成“进一出一”的动态平衡，在途激活数量在稳态期间<strong>恒定封顶</strong>，不再随 $m$ 增长！</li>
+</ul>
+</li>
+<li>
+<p><strong>Cooldown（收尾）阶段</strong>：依次对队列中残留的 $w_r$ 个微批次执行反向并释放，直至 $Q_r = 0$。</p>
+</li>
+<li>
+<p><strong>全卡最大峰值激活（发生在 Stage 0，$r = 0$）</strong>：</p>
+</li>
+</ol>
+<p>\[
+Q_{\max}^{\text{1F1B}} = \max_{0 \le r \le p-1} (p - r) = p \qquad (\text{当 } m \ge p \text{ 时})
+\]</p>
+<p>与 AFAB 对比，峰值激活从 <strong>$m$ 份骤降至 $p$ 份</strong>（显存节省倍数 $m / p$），彻底解耦了激活显存与微批次数 $m$！</p>
+<ol start="5">
+<li><strong>气泡耗时为何与 AFAB 相同？</strong>
+<ul>
+<li>考察 Stage 0：微批次 $0$ 从发起前向到最终回到 Stage 0 准备做反向，期间必须串行经过其余 $(p-1)$ 阶段的前向与反向，这一段因果延迟固定为 $(p-1)(t_f + t_b)$。</li>
+<li>稳态期间每次前向与反向紧凑衔接无空隙，总步长仍为 $T_{\text{total}} = (m + p - 1)(t_f + t_b)$，故气泡占比仍为：</li>
+</ul>
+</li>
+</ol>
+<p>\[
+f_{\text{bubble}}^{\text{1F1B}} = \frac{p - 1}{m + p - 1}, \qquad r_{\text{bubble}}^{\text{1F1B}} = \frac{p - 1}{m}
+\]</p>
+<p><strong>真正的吞吐收益是间接实现的</strong>：因为激活显存不再随 $m$ 爆炸，工程上可以大幅提高 $m$，从而将 $\frac{p-1}{m+p-1}$ 压低。</p>
+</div>
+<details class="problem-details"><summary>👉 Picotron 中的 1F1B 流水线并行源码实现（点击展开）</summary><div class="details-body"><pre><code class="hljs language-python"><span class="hljs-keyword">def</span> <span class="hljs-title function_">train_step_pipeline_1f1b</span>(<span class="hljs-params">model, data_loader, tensor_shapes, device, dtype</span>):    
+    num_warmup_microbatches = <span class="hljs-built_in">min</span>(pgm.process_group_manager.pp_world_size - pgm.process_group_manager.pp_rank - <span class="hljs-number">1</span>, data_loader.grad_acc_steps)
+    num_microbatches_remaining = data_loader.grad_acc_steps - num_warmup_microbatches
+    logging_loss, input_tensors, output_tensors  = <span class="hljs-number">0.0</span>, [], []
+    requires_grad_sync = pgm.process_group_manager.cp_dp_world_size &gt; <span class="hljs-number">1</span>
+    
+    <span class="hljs-keyword">def</span> <span class="hljs-title function_">_forward_step</span>(<span class="hljs-params">input_tensor</span>):
+        batch = <span class="hljs-built_in">next</span>(data_loader)
+        batch[<span class="hljs-string">&quot;hidden_states&quot;</span>] = input_tensor.to(device) <span class="hljs-keyword">if</span> input_tensor <span class="hljs-keyword">is</span> <span class="hljs-keyword">not</span> <span class="hljs-literal">None</span> <span class="hljs-keyword">else</span> input_tensor
+        output_tensor = model.forward(input_ids=batch[<span class="hljs-string">&quot;input_ids&quot;</span>].to(device), position_ids=batch[<span class="hljs-string">&quot;position_ids&quot;</span>].to(device), hidden_states=batch[<span class="hljs-string">&quot;hidden_states&quot;</span>])
+        
+        <span class="hljs-comment"># calculate loss on the last stage</span>
+        <span class="hljs-keyword">if</span> pgm.process_group_manager.pp_is_last_stage:
+            output_tensor = F.cross_entropy(output_tensor.transpose(<span class="hljs-number">1</span>, <span class="hljs-number">2</span>), batch[<span class="hljs-string">&quot;target_ids&quot;</span>].to(device), reduction=<span class="hljs-string">&#x27;mean&#x27;</span>)
+            <span class="hljs-keyword">nonlocal</span> logging_loss
+            logging_loss += output_tensor.item() / data_loader.grad_acc_steps
+        <span class="hljs-keyword">return</span> output_tensor
+
+    <span class="hljs-keyword">for</span> _ <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(num_warmup_microbatches): <span class="hljs-comment"># Warmup forward passes</span>
+        input_tensor = pipeline_communicate(operation=<span class="hljs-string">&#x27;recv_forward&#x27;</span>, shapes=tensor_shapes, device=device, dtype=dtype)
+        output_tensor = _forward_step(input_tensor)
+        pipeline_communicate(operation=<span class="hljs-string">&#x27;send_forward&#x27;</span>, tensor=output_tensor, device=device, dtype=dtype)
+        input_tensors.append(input_tensor)
+        output_tensors.append(output_tensor)
+
+    <span class="hljs-keyword">if</span> num_microbatches_remaining &gt; <span class="hljs-number">0</span>:
+        input_tensor = pipeline_communicate(operation=<span class="hljs-string">&#x27;recv_forward&#x27;</span>, shapes=tensor_shapes, device=device, dtype=dtype)
+    
+    <span class="hljs-keyword">if</span> requires_grad_sync:
+        model.require_backward_grad_sync = <span class="hljs-literal">False</span>
+
+    <span class="hljs-keyword">for</span> ith_microbatch <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(num_microbatches_remaining):  <span class="hljs-comment"># 1F1B steady state</span>
+        is_last_iteration = (ith_microbatch == num_microbatches_remaining - <span class="hljs-number">1</span>)
+        output_tensor = _forward_step(input_tensor)
+        output_tensor_grad = bidirectional_pipeline_communicate(operation=<span class="hljs-string">&#x27;send_fwd_recv_bwd&#x27;</span>, send_tensor=output_tensor, recv_shapes=tensor_shapes, device=device, dtype=dtype)
+        input_tensors.append(input_tensor)
+        output_tensors.append(output_tensor)
+        input_tensor, output_tensor = input_tensors.pop(<span class="hljs-number">0</span>), output_tensors.pop(<span class="hljs-number">0</span>)
+        
+        <span class="hljs-comment"># Trigger gradient sync on the last microbatch but only when last rank (the one that has num_warmup_microbatches = 0) has finished computing its backward pass.</span>
+        <span class="hljs-keyword">if</span> num_warmup_microbatches == <span class="hljs-number">0</span> <span class="hljs-keyword">and</span> is_last_iteration:
+            model.require_backward_grad_sync = <span class="hljs-literal">True</span>
+
+        input_tensor_grad = model.backward(input_tensor, output_tensor, output_tensor_grad)
+        
+        <span class="hljs-keyword">if</span> is_last_iteration:
+            input_tensor = <span class="hljs-literal">None</span>
+            pipeline_communicate(operation=<span class="hljs-string">&#x27;send_backward&#x27;</span>, tensor=input_tensor_grad, device=device, dtype=dtype)
+        <span class="hljs-keyword">else</span>:
+            input_tensor = bidirectional_pipeline_communicate(operation=<span class="hljs-string">&#x27;send_bwd_recv_fwd&#x27;</span>, send_tensor=input_tensor_grad, recv_shapes=tensor_shapes, device=device, dtype=dtype)
+
+    <span class="hljs-keyword">for</span> ith_warmup_microbatches <span class="hljs-keyword">in</span> <span class="hljs-built_in">range</span>(num_warmup_microbatches): <span class="hljs-comment"># Cooldown backward passes</span>
+        <span class="hljs-keyword">if</span> requires_grad_sync:
+            is_last_iteration = (ith_warmup_microbatches == num_warmup_microbatches - <span class="hljs-number">1</span>)
+            model.require_backward_grad_sync = (ith_warmup_microbatches == num_warmup_microbatches - <span class="hljs-number">1</span>)
+        input_tensor, output_tensor = input_tensors.pop(<span class="hljs-number">0</span>), output_tensors.pop(<span class="hljs-number">0</span>)
+        output_tensor_grad = pipeline_communicate(operation=<span class="hljs-string">&#x27;recv_backward&#x27;</span>, shapes=tensor_shapes, device=device, dtype=dtype)
+        input_tensor_grad = model.backward(input_tensor, output_tensor, output_tensor_grad)
+        pipeline_communicate(operation=<span class="hljs-string">&#x27;send_backward&#x27;</span>, tensor=input_tensor_grad, device=device, dtype=dtype)
+
+    <span class="hljs-keyword">return</span> logging_loss
+</code></pre>
+<p><em>代码要点：第 86 行精确计算 $w_r = \min(p - r - 1, m)$；稳态循环中使用 <code>bidirectional_pipeline_communicate</code>（<code>send_fwd_recv_bwd</code> / <code>send_bwd_recv_fwd</code>）同时双向收发，防止死锁并重叠通信；每轮 <code>append</code> 一个新激活后立即 <code>pop(0)</code> 消费最早的激活，因此 <code>len(input_tensors)</code> 永远不超过 $w_r + 1 = p - r \le p$。</em></p>
+</div></details>
+<p>下面看 1F1B 在集群上的真实吞吐量扩展表现：</p>
+<figure class="book-figure"><img src="../../assets/images/pp_1f1b_scaling.png" alt="不同微批次规模下 1F1B 流水线并行的实测吞吐量扩展曲线。" loading="lazy" /><figcaption>不同微批次规模下 1F1B 流水线并行的实测吞吐量扩展曲线。</figcaption></figure>
+<div class="compare-grid">
+<div class="compare-card"><h4>微批次数与气泡约束</h4>
+    - <strong>左图（$m = p - 1$）</strong>：气泡占比高达 $\frac{p-1}{2(p-1)} = 50\%$，吞吐惨淡，增加 PP 甚至倒退。
+    - <strong>右图（$m = 32 \gg p - 1$）</strong>：低 PP 度下吞吐明显拉升，但受限于目标全局批次大小（Global Batch Size），$m$ 无法无限增大，超大 PP 下气泡依然抬头。</div>
+<div class="compare-card"><h4>跨节点扩展韧性（PP vs TP）</h4>
+    - 从单节点（$p = 8$）跨到双节点（$p = 16$）时，即使在较小微批次数下，PP 性能<strong>仅下降 14%</strong>；
+    - 相比之下，TP 在同等跨节点扩展中通常损失约 <strong>43%</strong> 吞吐。这决定了大规模多节点集群必选 PP 跨机。</div>
+</div>
+<h2 id="04-交错-1f1binterleaved-stages与-llama-31-调度"><span class="step-badge">04</span> 交错 1F1B（Interleaved Stages）与 Llama 3.1 调度</h2>
+<p>当目标全局批次大小锁死了 $m$ 的上限、无法再靠增大 $m$ 来稀释气泡时，<strong>交错阶段（Interleaved 1F1B）</strong> 提供了一条用“通信换气泡”的新路径：不再把连续层块放进同一张卡，而是给每张 GPU 分配 $v$ 个<strong>不连续的虚拟模型块（virtual stages / model chunks）</strong>，例如 2 卡 8 层时，GPU 0 持有第 1, 3, 5, 7 层，GPU 1 持有第 2, 4, 6, 8 层，微批次在卡间<strong>循环绕行 $v$ 圈</strong>完成全模型前向与反向。</p>
+<figure class="book-figure"><img src="../../assets/images/pp_1f1b_interleaved.svg" alt="4 张 GPU 上的交错 1F1B 流水线调度示意：数字仍表示微批次编号，深浅颜色区分模型前半段与后半段的虚拟阶段块。" loading="lazy" /><figcaption>4 张 GPU 上的交错 1F1B 流水线调度示意：数字仍表示微批次编号，深浅颜色区分模型前半段与后半段的虚拟阶段块。</figcaption></figure>
+<div class="formula-card"><p class="box-label">公式推导 · 交错 1F1B（$v$ 个虚拟阶段）：气泡 $\div v$，P2P 通信 $\times v$</p>
+<p>设模型总层数为 $L$，分配到 $p$ 张卡，每张卡持有 $v$ 个不连续虚拟块（要求 $m$ 为 $p$ 的整数倍以便对齐调度）：</p>
+<ol>
+<li><strong>单虚拟块耗时缩放</strong>：原本每张卡的单阶段含 $L/p$ 层，耗时 $t_f, t_b$；拆成 $v$ 个虚拟块后，每个块仅含 $\frac{L}{p \cdot v}$ 层，单块前向与反向耗时缩小 $v$ 倍：</li>
+</ol>
+<p>\[
+t'_f = \frac{t_f}{v}, \qquad t'_b = \frac{t_b}{v}
+\]</p>
+<ol start="2">
+<li><strong>气泡时间缩小 $v$ 倍</strong>：流水线首尾填充与排空时，微批次只需跨过 $(p-1)$ 个“瘦身后的虚拟块”即可触达末卡或回传首卡，因此总气泡时间降至：</li>
+</ol>
+<p>\[
+t_{\text{pb}}^{\text{interleaved}} = (p - 1)(t'_f + t'_b) = \frac{(p - 1)(t_f + t_b)}{v}
+\]</p>
+<ol start="3">
+<li><strong>有效计算总耗时不变</strong>：每张卡仍需对 $m$ 个微批次各执行 $v$ 个虚拟块的前向与反向：</li>
+</ol>
+<p>\[
+t_{\text{id}} = m \cdot v \cdot (t'_f + t'_b) = m(t_f + t_b)
+\]</p>
+<ol start="4">
+<li><strong>最终气泡比与气泡占比</strong>：</li>
+</ol>
+<p>\[
+r_{\text{bubble}}^{\text{interleaved}} = \frac{t_{\text{pb}}^{\text{interleaved}}}{t_{\text{id}}} = \frac{p - 1}{v \cdot m}, \qquad f_{\text{bubble}}^{\text{interleaved}} = \frac{t_{\text{pb}}^{\text{interleaved}}}{t_{\text{id}} + t_{\text{pb}}^{\text{interleaved}}} = \frac{p - 1}{v \cdot m + p - 1}
+\]</p>
+<ol start="5">
+<li><strong>通信代价精确放大 $v$ 倍</strong>：原本一个微批次前向穿过全模型只需跨越 $(p-1)$ 次（循环计 $p$ 次）卡间边界；交错后需要循环绕行 $v$ 圈，每次均需传送形状为 $[b, s, h]$ 的隐藏状态（前向）与梯度（反向），<strong>总 P2P 通信字节量严格变为原来的 $v$ 倍</strong>：</li>
+</ol>
+<p>\[
+V_{\text{comm}}^{\text{interleaved}} = v \cdot V_{\text{comm}}^{\text{1F1B}}
+\]</p>
+</div>
+<p>下图直观展示了 $p = 8$ 固定时，不同微批次数 $m$ 与虚拟块数 $v$ 下的气泡规模变化（$m=1, v=1$ 为朴素 PP；$v=1$ 为 AFAB / 1F1B；$v > 1$ 为交错 1F1B）：</p>
+<div class="plotly-embed"><iframe src="../../assets/data/benchmarks/pp_bubblesize.html" title="流水线并行气泡占比随微批次数变化" data-height="460" style="height:460px;" loading="lazy"></iframe></div>
+<p>进入交错调度后，同一张 GPU 往往同时面对“来自较早微批次的较深虚拟块”和“来自较晚微批次的较浅虚拟块”，由此引出《Breadth-First Pipeline Parallelism》 <a class="cite-ref" id="citeref-lamypoirier2023breadthfirstpipelineparallelism" href="#ref-lamypoirier2023breadthfirstpipelineparallelism" title="Breadth-First Pipeline Parallelism">[Joel Lamy-Poirier, 2023]</a> 讨论的核心调度优先级权衡：</p>
+<div class="compare-grid">
+<div class="compare-card"><h4>深度优先（Depth-First，DF）</h4>
+    - <strong>策略</strong>：优先推进较早微批次通过后续层块，尽快闭合单个微批次的前向—反向闭环。
+    - <strong>优缺点</strong>：尽早释放激活，<strong>峰值激活显存更低</strong>；但流水线填充偏慢，且与 DP 权重通信重叠机会略少。</div>
+<div class="compare-card"><h4>广度优先（Breadth-First，BF）</h4>
+    - <strong>策略</strong>：优先让新微批次进入较早层块，以最快速度把所有流水线阶段塞满。
+    - <strong>优缺点</strong>：<strong>流水线利用率更高、且更利于重叠 FSDP/DP 通信</strong>；代价是同一时刻在途激活略多。</div>
+</div>
+<p><strong>Llama 3.1</strong> 的流水线并行正是这一体系的集大成者——采用<strong>交错 1F1B</strong>，并开放了在 <strong>Depth-First 与 Breadth-First 之间连续可调的优先级参数</strong>：</p>
+<figure class="book-figure"><img src="../../assets/images/pp_llama3.1_schedule.png" alt="Llama 3.1 采用的带可调 DF/BF 优先级的交错 1F1B 流水线并行调度示意。" loading="lazy" /><figcaption>Llama 3.1 采用的带可调 DF/BF 优先级的交错 1F1B 流水线并行调度示意。</figcaption></figure>
+<h2 id="05-zerobubble-与-deepseek-v3-dualpipe逼近理论零气泡"><span class="step-badge">05</span> ZeroBubble 与 DeepSeek-V3 DualPipe：逼近理论零气泡</h2>
+<p>上述所有调度都把一次反向传播 $B$ 视作不可分割的原子块。Sea AI Lab 提出的 <strong>Zero Bubble</strong> <a class="cite-ref" id="citeref-qi2023zerobubblepipelineparallelism" href="#ref-qi2023zerobubblepipelineparallelism" title="Zero Bubble Pipeline Parallelism">[Penghui Qi et al., 2023]</a> 以及 DeepSeek 在 V3/R1 中打造的 <strong>DualPipe</strong> <a class="cite-ref" id="citeref-deepseekai2024deepseekv3technicalreport" href="#ref-deepseekai2024deepseekv3technicalreport" title="DeepSeek-V3 Technical Report">[DeepSeek-AI et al., 2024]</a>，通过<strong>打破反向传播的原子性</strong>，将气泡推进到逼近理论零值的区间。</p>
+<figure class="book-figure"><img src="../../assets/images/pp_zerobubble_compgraph.png" alt="Zero Bubble 计算图拆解：将反向传播分解为强依赖关键路径的输入梯度 B（即 B_x）与无跨阶段依赖的权重梯度 W（即 B_w）。" loading="lazy" /><figcaption>Zero Bubble 计算图拆解：将反向传播分解为强依赖关键路径的输入梯度 B（即 B_x）与无跨阶段依赖的权重梯度 W（即 B_w）。</figcaption></figure>
+<div class="formula-card"><p class="box-label">公式推导 · 拆分 $B \to B_x + B_w$、ZeroBubble 与 DualPipe 零气泡机制</p>
+<p>考察 Transformer 中任意线性层（GEMM）的前向计算 $Y = X W$，其中输入激活 $X \in \mathbb{R}^{b \times d_{\text{in}}}$，权重 $W \in \mathbb{R}^{d_{\text{in}} \times d_{\text{out}}}$，输出 $Y \in \mathbb{R}^{b \times d_{\text{out}}}$。反向传播收到上游梯度 $G_Y = \frac{\partial \mathcal{L}}{\partial Y}$ 时，实际上包含<strong>两次完全独立的矩阵乘法</strong>：</p>
+<ol>
+<li><strong>对激活输入的梯度 $B_x$（原论文记作 $B$）</strong>：</li>
+</ol>
+<p>\[
+G_X = \frac{\partial \mathcal{L}}{\partial X} = G_Y W^\top \qquad (\text{计算量 } \approx 2 b d_{\text{in}} d_{\text{out}},\; \text{耗时 } t_{B_x} \approx t_F)
+\]</p>
+<p><strong>强关键路径依赖</strong>：前一个流水线阶段必须等待本阶段算出 $G_X$ 并通过 <code>send_backward</code> 发回，才能继续执行它的反向传播。</p>
+<ol start="2">
+<li><strong>对模型权重的梯度 $B_w$（原论文记作 $W$）</strong>：</li>
+</ol>
+<p>\[
+G_W = \frac{\partial \mathcal{L}}{\partial W} = X^\top G_Y \qquad (\text{计算量 } \approx 2 b d_{\text{in}} d_{\text{out}},\; \text{耗时 } t_{B_w} \approx t_F)
+\]</p>
+<p><strong>无任何跨阶段下游依赖</strong>：$G_W$ 仅依赖本卡本地已缓存的激活 $X$ 与上游传来的 $G_Y$，只需要在本步 <code>optimizer.step()</code> 执行前算完并累加即可！因此 $B_w$ 可以被自由“滞后”并塞入流水线的空闲气泡中。</p>
+<ol start="3">
+<li><strong>气泡缩减的定量推导</strong>（经典近似 $t_F \approx t_{B_x} \approx t_{B_w}$，即 $t_b = t_{B_x} + t_{B_w} \approx 2 t_F$）：
+<ul>
+<li><strong>传统 1F1B 气泡</strong>：</li>
+</ul>
+</li>
+</ol>
+<p>\[
+t_{\text{pb}}^{\text{1F1B}} = (p - 1)(t_F + t_{B_x} + t_{B_w}) \approx 3(p - 1)t_F
+\]</p>
+<ul>
+<li><strong>ZB-H1（与 1F1B 维持相同峰值显存上限）</strong>：在 Cooldown 阶段将滞后的 $B_w$ 填入原本空等的间隙，每个阶段省去 $2 t_{B_w}$ 的等待跨度，总气泡骤降为：</li>
+</ul>
+<p>\[
+t_{\text{pb}}^{\text{ZB-H1}} = (p - 1)(t_F + t_{B_x} - t_{B_w}) \approx (p - 1)t_F
+\]</p>
+<p>代回总耗时 $T_{\text{total}} = 3m t_F + (p-1)t_F$，气泡占比降至：</p>
+<p>\[
+f_{\text{bubble}}^{\text{ZB-H1}} \approx \frac{(p - 1)t_F}{3m t_F + (p - 1)t_F} = \frac{p - 1}{3m + p - 1}
+\]</p>
+<p><strong>无需增加任何 P2P 通信量，仅靠拆分重排就把气泡压缩为 1F1B 的 $1/3$！</strong></p>
+<ul>
+<li><strong>ZB-H2（放宽激活显存限制）</strong>：在 Warmup 阶段多发射额外前向，并利用充足的 $B_w$ 块填满尾部与中段全部间隙，理论上可达到 <strong>$t_{\text{pb}}^{\text{ZB-H2}} \to 0$</strong>（真实系统仅剩极小优化器同步开销）。</li>
+</ul>
+<ol start="4">
+<li><strong>DeepSeek-V3 DualPipe 的双向跃迁</strong>：
+<ul>
+<li>将微批次流分为两路，<strong>同时从流水线两端（Rank $0 \to p-1$ 与 Rank $p-1 \to 0$）相向发射</strong>，每张卡持有对称位置的两段模型块；</li>
+<li>在稳态核心单元内，将一路的 $F$、另一路的 $B_x/B_w$ 与 MoE 的 <strong>All-to-All</strong> 及 PP 的 <strong>P2P</strong> 通信深度重叠；</li>
+<li>理论气泡进一步压缩至 $\left(\frac{p}{2} - 1\right)(t_{F\&B} + t_{B_x} - 3 t_{B_w})$ 量级（接近零气泡），并实现近乎为零的 All-to-All 通信暴露开销；其代价是<strong>每卡权重显存翻倍（$2\times$）</strong>，且调度表需实测算子耗时后用<strong>整数线性规划（ILP）</strong>求解生成。</li>
+</ul>
+</li>
+</ol>
+</div>
+<p>对比经典 1F1B 与 ZeroBubble（ZB-H1 / ZB-H2）的排期差异：</p>
+<figure class="book-figure"><img src="../../assets/images/pp_zerobubble_ppschedule.png" alt="上方（Zero Bubble 论文图 2）：经典粗粒度 1F1B 调度。下方两图（Zero Bubble 论文图 3）：拆分 B（即 B_x）与 W（即 B_w）后的手工调度，其中最下方 ZB-H2 展示了理论零气泡效果。" loading="lazy" /><figcaption>上方（Zero Bubble 论文图 2）：经典粗粒度 1F1B 调度。下方两图（Zero Bubble 论文图 3）：拆分 B（即 B_x）与 W（即 B_w）后的手工调度，其中最下方 ZB-H2 展示了理论零气泡效果。</figcaption></figure>
+<p>再看 DeepSeek-V3 技术报告中的 <strong>DualPipe</strong> 双向调度图（注意两端对称发射的蓝/橙双流如何相互填补空隙）：</p>
+<figure class="book-figure"><img src="../../assets/images/pp_zerobubble_dualpipe.png" alt="DeepSeek-V3 提出的 DualPipe 双向零气泡流水线调度时间线。" loading="lazy" /><figcaption>DeepSeek-V3 提出的 DualPipe 双向零气泡流水线调度时间线。</figcaption></figure>
+<h2 id="06-交互实验台与全调度方案对比总表"><span class="step-badge">06</span> 交互实验台与全调度方案对比总表</h2>
+<p>拖动下方滑块调整流水线阶段数 $p$、微批次数 $m$ 与交错虚拟块数 $v$，实时对比四种主流调度的气泡占比与峰值激活显存：</p>
+<div class="interactive-widget" data-widget="hf-pp-schedule"></div>
+<p>下面将本章全部流水线并行调度方案的核心定量指标汇总对照，便于工程架构选型：</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th style="text-align:left">调度方案</th>
+<th style="text-align:left">气泡占总耗时 $f_{\text{bubble}}$</th>
+<th style="text-align:left">原文气泡比 $r_{\text{bubble}}$</th>
+<th style="text-align:left">峰值在途激活数</th>
+<th style="text-align:left">参数显存（相对单卡）</th>
+<th style="text-align:left">P2P 通信量（相对 1F1B）</th>
+<th style="text-align:left">工程复杂度 / 代表实践</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align:left"><strong>Naive PP ($m=1$)</strong></td>
+<td style="text-align:left">$\dfrac{p-1}{p}$</td>
+<td style="text-align:left">$p-1$</td>
+<td style="text-align:left">$1$</td>
+<td style="text-align:left">$1/p$</td>
+<td style="text-align:left">$1\times$</td>
+<td style="text-align:left">极低 / 仅作教学基线</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>AFAB</strong></td>
+<td style="text-align:left">$\dfrac{p-1}{m+p-1}$</td>
+<td style="text-align:left">$\dfrac{p-1}{m}$</td>
+<td style="text-align:left">$m$（随 $m$ 爆炸）</td>
+<td style="text-align:left">$1/p$</td>
+<td style="text-align:left">$1\times$</td>
+<td style="text-align:left">低 / Picotron 入门实现</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>1F1B</strong></td>
+<td style="text-align:left">$\dfrac{p-1}{m+p-1}$</td>
+<td style="text-align:left">$\dfrac{p-1}{m}$</td>
+<td style="text-align:left">$p$（与 $m$ 解耦）</td>
+<td style="text-align:left">$1/p$</td>
+<td style="text-align:left">$1\times$</td>
+<td style="text-align:left">中 / Megatron-LM、Picotron 标配</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>交错 1F1B ($v$ 块)</strong></td>
+<td style="text-align:left">$\dfrac{p-1}{vm+p-1}$</td>
+<td style="text-align:left">$\dfrac{p-1}{vm}$</td>
+<td style="text-align:left">$\approx p\left(1 + \frac{1}{v}\right)$</td>
+<td style="text-align:left">$1/p$</td>
+<td style="text-align:left">$v\times$</td>
+<td style="text-align:left">较高 / Megatron-LM、<strong>Llama 3.1</strong>（DF/BF 可调）</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>ZeroBubble (ZB-H1)</strong></td>
+<td style="text-align:left">$\approx \dfrac{p-1}{3m+p-1}$</td>
+<td style="text-align:left">$\approx \dfrac{p-1}{3m}$</td>
+<td style="text-align:left">$p$（同 1F1B）</td>
+<td style="text-align:left">$1/p$</td>
+<td style="text-align:left">$1\times$</td>
+<td style="text-align:left">高 / 拆 $B_x, B_w$、需算子耗时建模</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>ZeroBubble (ZB-H2)</strong></td>
+<td style="text-align:left">$\approx 0$（理论零气泡）</td>
+<td style="text-align:left">$\approx 0$</td>
+<td style="text-align:left">$\approx 2p$</td>
+<td style="text-align:left">$1/p$</td>
+<td style="text-align:left">$1\times$</td>
+<td style="text-align:left">很高 / 需 ILP 自动排期与同步优化</td>
+</tr>
+<tr>
+<td style="text-align:left"><strong>DualPipe</strong></td>
+<td style="text-align:left">$\approx 0$（近零气泡）</td>
+<td style="text-align:left">$\approx 0$</td>
+<td style="text-align:left">$\approx p + 1$</td>
+<td style="text-align:left">$2/p$（双份权重）</td>
+<td style="text-align:left">$1\times$（且与 MoE 重叠）</td>
+<td style="text-align:left">极高 / <strong>DeepSeek-V3 / R1</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p class="takeaway"><strong>工程法则：</strong>① 常规多节点预训练起步直接选 <strong>1F1B</strong>，并尽量让微批次数满足 $m \ge 4p$（将气泡压至 $< 20\%$）；② 当全局批次大小限制 $m$ 无法继续增大且节点间网络仍有余量时，开启<strong>交错 1F1B（$v=2\sim 4$）</strong>并用 DF/BF 平衡显存与吞吐；③ 超大规模 MoE 集群或极致压榨 MFU 时，才考虑引入 <strong>ZeroBubble / DualPipe</strong>（须权衡实现复杂度及 DualPipe 的 $2\times$ 参数显存开销）。</p>
+</article>
+      
+      <section class="endnotes-section" id="references"><h2>参考文献（References）</h2><ol><li id="ref-lamypoirier2023breadthfirstpipelineparallelism">Joel Lamy-Poirier. (2023). <strong>Breadth-First Pipeline Parallelism</strong> <a href="https://arxiv.org/abs/2211.05953" target="_blank" rel="noopener">[链接]</a> <a class="fn-back" href="#citeref-lamypoirier2023breadthfirstpipelineparallelism" title="跳回正文引用处">↩ 返回正文</a></li><li id="ref-qi2023zerobubblepipelineparallelism">Penghui Qi and Xinyi Wan and Guangxing Huang and Min Lin. (2023). <strong>Zero Bubble Pipeline Parallelism</strong> <a href="https://arxiv.org/abs/2401.10241" target="_blank" rel="noopener">[链接]</a> <a class="fn-back" href="#citeref-qi2023zerobubblepipelineparallelism" title="跳回正文引用处">↩ 返回正文</a></li><li id="ref-deepseekai2024deepseekv3technicalreport">DeepSeek-AI and others. (2024). <strong>DeepSeek-V3 Technical Report</strong> <a href="https://arxiv.org/abs/2412.19437" target="_blank" rel="noopener">[链接]</a> <a class="fn-back" href="#citeref-deepseekai2024deepseekv3technicalreport" title="跳回正文引用处">↩ 返回正文</a></li></ol></section>
+      <nav class="chapter-pager" aria-label="章节导航">
+        <a class="pager-card prev" href="../context-parallelism/"><span class="pager-dir">← 上一章 (Part 4)</span><span class="pager-title">上下文并行</span></a>
+        <a class="pager-card next" href="../5d-parallelism/"><span class="pager-dir">下一章 (Part 6) →</span><span class="pager-title">专家并行与 5D 全景</span></a>
+      </nav>
+    </main>
+    <aside class="toc-sidebar" aria-label="本页目录"><div class="toc-title">本页目录</div><ul class="toc-list"><li class="toc-h2"><a href="#01-跨节点瓶颈与按层切分为什么需要流水线并行">01 跨节点瓶颈与按层切分：为什么需要流水线并行？</a></li><li class="toc-h2"><a href="#02-朴素串行与-afab-调度气泡公式分步推导">02 朴素串行与 AFAB 调度：气泡公式分步推导</a></li><li class="toc-h2"><a href="#03-1f1b-调度如何把峰值激活从-m-降至-p">03 1F1B 调度：如何把峰值激活从 $m$ 降至 $p$？</a></li><li class="toc-h2"><a href="#04-交错-1f1binterleaved-stages与-llama-31-调度">04 交错 1F1B（Interleaved Stages）与 Llama 3.1 调度</a></li><li class="toc-h2"><a href="#05-zerobubble-与-deepseek-v3-dualpipe逼近理论零气泡">05 ZeroBubble 与 DeepSeek-V3 DualPipe：逼近理论零气泡</a></li><li class="toc-h2"><a href="#06-交互实验台与全调度方案对比总表">06 交互实验台与全调度方案对比总表</a></li></ul></aside>
+  </div>
+  <div class="lightbox" id="imgLightbox" hidden><img id="lightboxImg" src="" alt="" /></div>
+  <script src="../../assets/app.js"></script>
+  <script src="../../assets/widgets.js"></script>
+</body>
+</html>
